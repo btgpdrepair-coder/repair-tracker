@@ -46,6 +46,12 @@ var Core = (function () {
     PAIR_CODE_USED: 'PAIR_CODE_USED',
     // sap-helper 13: User SAP นี้มีเจ้าของแล้ว
     SAP_USER_TAKEN: 'SAP_USER_TAKEN',
+    // sap-helper 14: สวิตช์ SAP_HELPER_ON ปิดโปรแกรมทั้งระบบ
+    HELPER_OFF: 'HELPER_OFF',
+    // sap-helper 15: รุ่นต่ำกว่ารุ่นต่ำสุดเขียนอะไรไม่ได้ · มีคนกำลังเปิดงานนี้อยู่ · อาจเปิดไปแล้ว (ต้องยืนยันว่าตรวจใน SAP แล้ว)
+    HELPER_OLD: 'HELPER_OLD',
+    SAP_LOCKED: 'SAP_LOCKED',
+    SAP_MAYBE_OPENED: 'SAP_MAYBE_OPENED',
   };
 
   // ข้อความภาษาไทยของแต่ละ error ที่หน้าจอแสดงได้เลย
@@ -67,6 +73,10 @@ var Core = (function () {
     PAIR_CODE_EXPIRED: 'QR นี้หมดอายุแล้ว ให้กด "ขอ QR ใหม่" ที่หน้าต่างโปรแกรมบนคอม แล้วสแกนใหม่',
     PAIR_CODE_USED: 'QR นี้ถูกใช้ผูกคอมไปแล้ว ถ้าคอมยังไม่ได้ผูก ให้กด "ขอ QR ใหม่" ที่หน้าต่างโปรแกรม',
     SAP_USER_TAKEN: 'User SAP นี้ผูกกับคนอื่นแล้ว ถ้าผูกผิดคน ให้แอดมินยกเลิกการผูกในหน้าคอมที่ผูกก่อน',
+    HELPER_OFF: 'ปิดโปรแกรมช่วยเปิด Noti ไว้ชั่วคราว ให้ทำใน SAP แบบเดิมไปก่อน (แอดมินเปิดได้ที่ Config SAP_HELPER_ON)',
+    HELPER_OLD: 'โปรแกรมรุ่นนี้เก่าเกินไป ให้อัปเดตก่อน',
+    SAP_LOCKED: 'มีคนกำลังเปิดงานนี้อยู่',
+    SAP_MAYBE_OPENED: 'อาจเปิดไปแล้ว ตรวจใน SAP ก่อน',
   };
 
   // แปลงสถานะผู้ใช้ที่ยังไม่อนุมัติเป็น error code ที่ใช้ปฏิเสธคำขอ
@@ -419,6 +429,42 @@ var Core = (function () {
     if (raw === 'TRUE') return true;
     if (raw === 'FALSE') return false;
     return fallback;
+  }
+
+  // ---------- โปรแกรมช่วยเปิด Noti (sap-helper 14) ----------
+
+  // สวิตช์ปิดโปรแกรมทั้งระบบ (สเปกข้อ 57): ค่าเริ่มต้นปิด ต้องพิมพ์ TRUE ใน Config เอง
+  function helperOn(config) {
+    return configFlag(config, 'SAP_HELPER_ON', false);
+  }
+
+  // เลขรุ่น "0.3.1" เป็นตัวเลขทีละช่วง [0, 3, 1] · รูปแบบผิดคืน null
+  function versionParts(value) {
+    var raw = text(value);
+    if (!/^\d+(\.\d+)*$/.test(raw)) return null;
+    return raw.split('.').map(Number);
+  }
+
+  // รุ่นของโปรแกรมใช้ได้ไหม (สเปกข้อ 60): Config SAP_HELPER_MIN_VERSION ว่าง = ทุกรุ่น · เทียบทีละช่วง (1.10 ใหม่กว่า 1.9 · 1.10 = 1.10.0)
+  // ไม่ส่งรุ่นหรือรูปแบบผิด = ถือว่าเก่า · คืน { ok, min, message } message บอกคนที่หน้าคอมว่าทำอะไรต่อ
+  function helperVersion(config, version) {
+    var min = text((config || {}).SAP_HELPER_MIN_VERSION);
+    var want = versionParts(min);
+    if (!want) return { ok: true, min: '', message: '' };
+    var have = versionParts(version);
+    var ok = Boolean(have);
+    for (var i = 0; ok && i < Math.max(want.length, have.length); i++) {
+      var d = (have[i] || 0) - (want[i] || 0);
+      if (d) {
+        ok = d > 0;
+        break;
+      }
+    }
+    return {
+      ok: ok,
+      min: min,
+      message: ok ? '' : 'โปรแกรมรุ่น ' + (text(version) || '(ไม่ทราบ)') + ' เก่ากว่ารุ่นต่ำสุดที่ใช้ได้ (' + min + ') ให้อัปเดตก่อน ระหว่างนี้ดูคิวได้อย่างเดียว',
+    };
   }
 
   // ---------- งานค้าง (ใบงาน 15) ----------
@@ -963,6 +1009,111 @@ var Core = (function () {
     return out || (words[0] || '').slice(0, max);
   }
 
+  // ---------- เปิด Noti จากโปรแกรมบนคอม (sap-helper 15) ----------
+
+  // รหัสชื่องาน XX.YY.ZZ. ต้องมาจากตาราง SAP_TASK_GROUPS เสมอ (เจ้าของ 20 พ.ย. 2026) · LK.??. (ยังไม่เลือกชนิดงานรั่ว) ไม่ผ่าน
+  function sapCodeValid(code) {
+    var m = /^([A-Z]{2})\.([A-Z]{2})\.([A-Z0-9]{1,4})\.$/.exec(text(code));
+    return Boolean(m) && Boolean(SAP_TASK_GROUPS[m[1]]) && SAP_TASK_GROUPS[m[1]].indexOf(m[2]) >= 0;
+  }
+
+  // ช่องของ IW21 แท็บ Basic Data ที่ระบบส่งให้โปรแกรมกรอก (โปรแกรมรู้รหัสช่องจริงของแต่ละชื่อ · ชื่อที่ไม่รู้จัก = หยุด)
+  // ไม่มี Reported By และ Coding: คนเปิด Noti กรอกใน SAP เอง (เจ้าของ 20 พ.ย. 2026 · ใบ 11)
+  var IW21_FIELD_LABEL = {
+    NOTI_TYPE: 'ประเภท',
+    SHORT_TEXT: 'Short text',
+    FUNC_LOC: 'Functional loc.',
+    EQUIPMENT: 'Equipment',
+    PRIORITY: 'Priority',
+    REQUIRED_END_DATE: 'Required End',
+    REQUIRED_END_TIME: 'เวลา Required End',
+    BREAKDOWN: 'Breakdown',
+    REQUESTER_EMAIL: 'Requester E-mail',
+    DESCRIPTION: 'Description',
+  };
+  // Priority ใน IW21 ของโรงงาน: 1 = Low · 2 = Medium · 3 = High (ใบงาน 08)
+  var IW21_PRIORITY = { High: '3', Medium: '2' };
+  // เวลาของ Required End: Noti จริงที่เจ้าของเปิดเองใช้ 00:00:00 (ใบงาน 11) · SAP บังคับช่องนี้
+  var IW21_END_TIME = '00:00:00';
+
+  // รายการช่องที่โปรแกรมกรอกจากร่าง SAP (sapDraft) · ช่องที่ระบบไม่แน่ใจเว้นว่าง ไม่เดา (สเปกข้อ 38):
+  // ไม่มีเครื่อง · ไม่มีตำแหน่ง SAP · อาการพิมพ์เอง (Short text ว่าง ให้คนพิมพ์เอง SAP ไม่ยอมให้ Save จนกว่าจะเติม)
+  // breakdown = เครื่องหยุดไหม (ถามเฉพาะ BM) · คืน [{ key, value }] ตามลำดับบนจอ
+  function iw21Fields(draft, breakdown) {
+    var out = [];
+    function add(key, value) { if (text(value)) out.push({ key: key, value: text(value) }); }
+    add('NOTI_TYPE', draft.notiType);
+    if (draft.unsure.indexOf('SYMPTOM_OTHER') < 0) add('SHORT_TEXT', draft.shortText);
+    add('FUNC_LOC', draft.location);
+    add('EQUIPMENT', draft.equipmentId);
+    add('PRIORITY', IW21_PRIORITY[draft.priority]);
+    add('REQUIRED_END_DATE', draft.requiredEnd);
+    if (draft.requiredEnd) add('REQUIRED_END_TIME', IW21_END_TIME);
+    if (draft.notiType === 'BM' && breakdown === true) add('BREAKDOWN', 'X');
+    add('REQUESTER_EMAIL', draft.requesterEmail);
+    add('DESCRIPTION', draft.description);
+    return out;
+  }
+
+  // ช่องที่คนต้องเติมเองในจอ SAP ก่อนกด Save (กล่อง [เปิด] ในโปรแกรม · สเปกข้อ 36)
+  // งานรั่วไม่อยู่ในนี้: กล่องให้เลือกชนิดก่อนเริ่มกรอก
+  function iw21Manual(draft) {
+    var out = ['Reported By: ใส่ User SAP ของผู้แจ้ง (SAP บังคับ ระบบไม่กรอกให้)'];
+    if (draft.unsure.indexOf('NO_EQUIPMENT') >= 0) out.push('Equipment: ผู้แจ้งไม่ได้เลือกเครื่องจากรายการ ใส่เองถ้ามี');
+    if (draft.unsure.indexOf('NO_LOCATION') >= 0) out.push('Functional loc.: งานนี้ยังไม่มีตำแหน่ง SAP ใส่เอง');
+    if (draft.unsure.indexOf('SYMPTOM_OTHER') >= 0) out.push('Short text: อาการพิมพ์เอง ระบบเว้นว่างไว้ พิมพ์เอง (ร่าง: ' + draft.shortText + ')');
+    if (draft.unsure.indexOf('NOT_MACHINE') >= 0) out.push('Short text: งานอาคาร/สถานที่ ตรวจรหัส ' + draft.code);
+    if (!draft.requesterEmail) out.push('Requester E-mail: ไม่มีอีเมลผู้แจ้งและของคุณ ใส่เอง (SAP บังคับ)');
+    return out;
+  }
+
+  // ล็อกการเปิด = แถว StatusLog SAP_LOCK ที่ยังไม่มีผลและยังไม่ครบเวลา (สเปก Implementation Decisions) ไม่ใช่สถานะงาน
+  // ผลที่จบล็อก: ไม่ได้บันทึก · หน้าต่างแปลก · หมดเวลา · ได้เลข Noti (ใบ 16)
+  var SAP_LOCK_END = ['SAP_NOT_SAVED', 'SAP_ERROR', 'SAP_TIMEOUT', 'SAP_RESULT'];
+  // หมายเหตุของ SAP_ERROR ขึ้นต้นด้วยข้อความนี้ = โปรแกรมหยุดหลังหน้าสร้าง Noti ขึ้นแล้ว (คนอาจกด Save เอง หรือปิดหน้าต่างก่อนรู้ผล)
+  var SAP_MAYBE_SAVED = 'อาจบันทึกไปแล้ว';
+
+  function sapLockMinutes(config) {
+    return configNumber(config, 'SAP_LOCK_MINUTES', 10);
+  }
+
+  // สถานะล็อกของงานจากแถวประวัติของงานนั้น (เรียงตามลำดับที่จด) · now = เวลาตอนนี้ (YYYY-MM-DD HH:mm:ss)
+  // NONE = เปิดได้ · LOCKED = มีคนกำลังเปิดอยู่ · MAYBE_OPENED = อาจเปิดไปแล้ว (หมดเวลา หรือหยุดหลังหน้าสร้าง Noti ขึ้น) ต้องยืนยันก่อนเปิดซ้ำ
+  // timedOut = หมดเวลาแล้วแต่ยังไม่มีแถว SAP_TIMEOUT (ผู้เรียกจดให้) · deviceId = คอมที่ล็อก (จากหมายเหตุของแถวล็อก)
+  function sapLockInfo(logs, now, config) {
+    var lock = null;
+    var end = null;
+    var filled = null;
+    (logs || []).forEach(function (l) {
+      if (l.Action === 'SAP_LOCK') {
+        lock = l;
+        end = null;
+        filled = null;
+      } else if (lock && SAP_LOCK_END.indexOf(l.Action) >= 0) {
+        end = l;
+      } else if (lock && l.Action === 'SAP_FILLED') {
+        filled = l;
+      }
+    });
+    if (!lock) return { state: 'NONE', lock: null, end: null, timedOut: false };
+    var info = {
+      lock: lock,
+      end: end,
+      filled: filled,
+      expiresAt: addHours(lock.At, sapLockMinutes(config) / 60),
+      deviceId: (/คอม (PC-\d+)/.exec(String(lock.Note || '')) || [])[1] || '',
+      timedOut: false,
+    };
+    if (end) {
+      var still = end.Action === 'SAP_TIMEOUT' || (end.Action === 'SAP_ERROR' && String(end.Note || '').indexOf(SAP_MAYBE_SAVED) === 0);
+      info.state = still ? 'MAYBE_OPENED' : 'NONE';
+      return info;
+    }
+    info.state = String(normalizeTime(now)) < info.expiresAt ? 'LOCKED' : 'MAYBE_OPENED';
+    info.timedOut = info.state === 'MAYBE_OPENED';
+    return info;
+  }
+
   // แสดงเลข Noti ทีละ 4 หลัก เช่น 10045678 → "1004 5678"
   function formatNoti(notiNo) {
     return String(notiNo || '').replace(/(\d{4})(?=\d)/g, '$1 ');
@@ -1244,6 +1395,13 @@ var Core = (function () {
     qrReportAllowed: qrReportAllowed,
     sapDraft: sapDraft,
     SAP_TASK_GROUPS: SAP_TASK_GROUPS,
+    sapCodeValid: sapCodeValid,
+    IW21_FIELD_LABEL: IW21_FIELD_LABEL,
+    iw21Fields: iw21Fields,
+    iw21Manual: iw21Manual,
+    SAP_MAYBE_SAVED: SAP_MAYBE_SAVED,
+    sapLockMinutes: sapLockMinutes,
+    sapLockInfo: sapLockInfo,
     usableEmail: usableEmail,
     sapDate: sapDate,
     formatNoti: formatNoti,
@@ -1283,6 +1441,8 @@ var Core = (function () {
     assessFirstFrom: assessFirstFrom,
     assessFirstApplies: assessFirstApplies,
     notiGate: notiGate,
+    helperOn: helperOn,
+    helperVersion: helperVersion,
     levelRank: levelRank,
     assessNote: assessNote,
     REPORTER_CONFIRM: REPORTER_CONFIRM,

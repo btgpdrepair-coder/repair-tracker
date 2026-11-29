@@ -1806,6 +1806,12 @@
     IMPACT_REMOVE: 'เอาผลกระทบออก',
     // หัวหน้าแผนกประเมินความเร่งด่วน · จป ประเมินระดับอันตราย (sap-helper 09) หมายเหตุบอกว่าใครประเมินอะไร
     ASSESS: 'ประเมิน',
+    // sap-helper 15: เปิด Noti ด้วยโปรแกรมบนคอม (หมายเหตุบอกคอม บัญชี Windows และ User SAP)
+    SAP_LOCK: 'กดเปิด Noti ที่คอม',
+    SAP_FILLED: 'โปรแกรมกรอก IW21 แล้ว',
+    SAP_NOT_SAVED: 'ออกจาก IW21 โดยไม่บันทึก',
+    SAP_TIMEOUT: 'เปิด Noti ที่คอม ไม่มีผลกลับมา',
+    SAP_ERROR: 'โปรแกรมเปิด Noti หยุด',
   };
 
   // nav คือหน้าที่เปิดมา { label, go(notice) } ใช้ทำปุ่มย้อนกลับ (ไม่มีถ้าเปิดจากลิงก์ตรง)
@@ -2054,7 +2060,7 @@
       var text = (ACTION_LABEL[h.action] || h.action);
       var to = Core.JOB_STATUS_LABEL[h.toStatus];
       // ต่อท้ายสถานะใหม่เฉพาะเมื่อชื่อการกระทำยังไม่บอก (เช่น "เปิด Noti → กำลังซ่อม" "ซ่อมเสร็จ → รอปิดงาน" แต่ไม่ใช่ "ปิดงาน → ปิดงาน")
-      var obvious = ['EDIT', 'FOLLOW_UP', 'CONFIRM', 'IMPACT', 'IMPACT_REMOVE', 'ASSESS'].indexOf(h.action) >= 0 || (h.action === 'CREATE' && h.toStatus === 'PENDING_NOTI');
+      var obvious = ['EDIT', 'FOLLOW_UP', 'CONFIRM', 'IMPACT', 'IMPACT_REMOVE', 'ASSESS'].indexOf(h.action) >= 0 || /^SAP_/.test(h.action) || (h.action === 'CREATE' && h.toStatus === 'PENDING_NOTI');
       if (to && !obvious && text.indexOf(to[0]) < 0) text += ' → ' + to[0];
       item.appendChild(el('strong', '', text));
       item.appendChild(el('small', 'muted', shortTime(h.at) + (h.by ? ' · ' + h.by : '')));

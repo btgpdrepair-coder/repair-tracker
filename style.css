@@ -373,3 +373,32 @@ a.button-link.small { min-height: 44px; font-size: 15px; flex: 1; }
 .sap-unsure-row button[aria-pressed="true"] { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-bg); }
 .sap-change { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: var(--field); }
 .pick-row.stack { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
+
+/* app-simplify 02: งานที่ต้องทำ (mockup ฉบับ 3) · กลุ่มลงมือได้อยู่บน กลุ่มบอกให้รู้พับไว้ล่าง */
+.tgroup-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.tgroup-head h2 { font-size: 17px; margin: 0; }
+.count { min-width: 28px; height: 28px; padding: 0 8px; border-radius: 14px; background: var(--primary); color: #FFFFFF; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.count.quiet { background: var(--field); color: var(--muted); }
+.tcard { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tgroup-head + .tcard { border-top: 0; padding-top: 0; }
+.tcard-top { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: start; }
+.tcard-top .thumb { width: 64px; height: 64px; border-radius: 12px; border-style: solid; }
+.tcard-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.tcard-info strong { font-size: 16px; }
+.tcard-info small { font-size: 14px; }
+button.tcard-info { min-height: 44px; border: 0; background: none; padding: 0; font-weight: 400; border-radius: 0; color: var(--text); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pair figure { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pair .thumb { width: 100%; aspect-ratio: auto; height: 96px; border-radius: 12px; border-style: solid; }
+.pair figcaption { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.btn-row { display: flex; gap: 8px; }
+.btn-row button { flex: 1; }
+details.info-group summary { list-style: none; justify-content: space-between; gap: 8px; font-weight: 700; }
+details.info-group summary::-webkit-details-marker { display: none; }
+button.mini { width: 100%; min-height: 44px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 15px; font-weight: 400; text-align: left; padding: 8px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--text); }
+button.mini span:last-child { color: var(--muted); font-size: 14px; flex-shrink: 0; }
+.todo-done { text-align: center; font-size: 18px; font-weight: 700; color: var(--ok-text); margin: 0; }
+.sheet-bg { position: fixed; inset: 0; background: rgba(24, 48, 43, 0.45); display: flex; align-items: flex-end; z-index: 5; }
+.sheet { width: 100%; max-height: 90vh; overflow-y: auto; background: var(--surface); border-radius: 18px 18px 0 0; padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+.sheet h2 { font-size: 18px; margin: 0; }
+.grabber { width: 40px; height: 4px; border-radius: 2px; background: var(--line); align-self: center; }

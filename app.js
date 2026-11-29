@@ -97,6 +97,7 @@
     users: ['listUsers'],
     devices: ['listDevices'],
     all: ['listJobs', { view: 'all' }],
+    todo: ['todo'],
     'queue-noti': ['listJobs', { view: 'noti' }],
     'queue-close': ['listJobs', { view: 'close' }],
     'queue-repair': ['listJobs', { view: 'repair' }],
@@ -2108,7 +2109,13 @@
       actions.appendChild(actionButton('', 'แก้ไข' + (data.edit.hoursLeft ? ' (เหลือ ' + data.edit.hoursLeft + ' ชม.)' : ''),
         function () { showEditJob(me, data, self); }));
     }
-    if (a.addNoti) actions.appendChild(actionButton('primary', 'เปิด Noti', function () { showNotiForm(me, data, self); }));
+    // app-simplify 02: แผนกที่ใช้โปรแกรมบนคอม เปิด Noti ที่คอมกลาง · ใส่เลขเองเป็นทางสำรอง
+    if (a.addNoti && data.helper) {
+      actions.appendChild(el('p', 'notice', 'งานนี้อยู่ในคิวของโปรแกรม "เปิด Noti" บนคอมกลาง'));
+      actions.appendChild(actionButton('link', 'ใส่เลข Noti เอง (ใช้เมื่อโปรแกรมบนคอมใช้ไม่ได้)', function () { showNotiForm(me, data, self); }));
+    } else if (a.addNoti) {
+      actions.appendChild(actionButton('primary', 'เปิด Noti', function () { showNotiForm(me, data, self); }));
+    }
     if (a.fixOnSite) actions.appendChild(actionButton('', 'แก้เสร็จหน้างานแล้ว', function () { showFixOnSite(me, data, self); }));
     if (a.repair) actions.appendChild(actionButton('primary', 'แนบรูปหลังซ่อม', function () { showAfterRepair(me, data, self); }));
     if (a.selfFix) actions.appendChild(actionButton('', 'แก้เองแล้ว', function () { showSelfFix(me, data, self); }));
@@ -2147,7 +2154,7 @@
       api('closeJob', { jobId: job.jobId, checked: true })
         .then(function (res) {
           if (!res.ok) { warn.textContent = res.error.message; close.disabled = false; close.textContent = 'ปิดงาน'; return; }
-          showQueue(me, 'close', 'ปิดงาน ' + job.jobId + ' แล้ว');
+          backToList(me, 'close', 'ปิดงาน ' + job.jobId + ' แล้ว');
         })
         .catch(function () {
           warn.textContent = 'ส่งไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วกดอีกครั้ง';
@@ -2645,6 +2652,7 @@
 
   // หลังบันทึก ไปงานถัดไปในคิวรอเปิด Noti ทันที (เก่าสุดก่อน) ไม่มีงานเหลือแสดงคิวว่าง
   function goToNextNoti(me, notice) {
+    if (hasTodo(me)) return goToNextTodoNoti(me, notice);
     loading('รอเปิด Noti');
     var queueNav = { label: '‹ รอเปิด Noti', go: function (n) { showQueue(me, 'noti', n); } };
     api('listJobs', { view: 'noti' })
@@ -2654,6 +2662,21 @@
         openNotiForm(me, res.data.jobs[0].jobId, queueNav, notice + ' · งานถัดไป');
       })
       .catch(function () { showError('โหลดคิวไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
+  }
+
+  // งานที่ต้องทำ: ไปงานถัดไปในกลุ่มรอเปิด Noti ที่ใส่เลขได้ · ไม่มีแล้ว (หรือแผนกใช้โปรแกรมบนคอม) กลับหน้างานที่ต้องทำ
+  function goToNextTodoNoti(me, notice) {
+    loading('งานที่ต้องทำ');
+    var nav = { label: '‹ งานที่ต้องทำ', go: function (n) { showTodo(me, n); } };
+    api('todo')
+      .then(function (res) {
+        if (!res.ok) return showError(res.error.message);
+        var noti = res.data.groups.filter(function (g) { return g.code === 'noti'; })[0];
+        var next = noti && noti.jobs.filter(function (j) { return j.notiReady; })[0];
+        if (next) return openNotiForm(me, next.jobId, nav, notice + ' · งานถัดไป');
+        renderTodo(me, res.data, notice);
+      })
+      .catch(function () { showError('โหลดงานที่ต้องทำไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
   }
 
   // ทำเสร็จแล้วกลับไปไหน: มาจากฟอร์มเปิด Noti (คิว) ไปงานถัดไป · มาจากรายละเอียดงานกลับไปหน้ารายละเอียด
@@ -2875,6 +2898,8 @@
     // sap-helper 10: ประเมินครบก่อนเปิด Noti · ยังไม่ครบ = ไม่มีปุ่มเปิด Noti จึงบอกว่ารอใคร
     if (data.notiGate && data.notiGate.error) card.appendChild(el('p', 'field-error', data.notiGate.error));
     else if (data.notiGate) card.appendChild(el('p', data.notiGate.ready ? 'muted' : 'notice', data.notiGate.message));
+    // app-simplify 02: สถานะการประเมิน (ประเมินครบแล้ว · รอใคร) เมื่อกติกาประเมินก่อนเปิด Noti ยังไม่ใช้กับงานนี้
+    else if (data.assessState) card.appendChild(el('p', data.assessState.done ? 'muted' : 'notice', data.assessState.message));
     if (info.canAdd.length) {
       var add = el('div', 'chips');
       info.canAdd.forEach(function (code) {
@@ -3303,7 +3328,7 @@
     form.appendChild(el('h1', '', 'ส่งกลับให้ช่าง'));
     var reason = '';
     textArea(form, 'reason', 'ยังไม่เรียบร้อยตรงไหน (บังคับ)', 'เช่น ยังมีน้ำซึมที่ข้อต่อด้านล่าง', '', function (text) { reason = text; });
-    form.appendChild(el('p', 'notice', 'งานกลับไปคิวรอซ่อมพร้อมป้าย "ส่งกลับ"'));
+    form.appendChild(el('p', 'warning', sendBackWarning(job.selfFix)));
     var error = el('p', 'error hidden');
     form.appendChild(error);
     var submit = el('button', 'primary', 'ส่งกลับ');
@@ -3319,7 +3344,7 @@
       error.classList.add('hidden');
       api('sendBack', { jobId: job.jobId, reason: reason.trim() })
         .then(function (res) {
-          if (res.ok) return showQueue(me, 'close', 'ส่ง ' + job.jobId + ' กลับให้ช่างแล้ว');
+          if (res.ok) return backToList(me, 'close', 'ส่ง ' + job.jobId + ' กลับให้ช่างแล้ว');
           if (res.error.details && res.error.details.fields) showFieldErrors(form, res.error.details.fields);
           error.textContent = res.error.message;
           error.classList.remove('hidden');
@@ -3334,6 +3359,234 @@
         });
     });
     main.appendChild(form);
+  }
+
+  // ---------- งานที่ต้องทำ (app-simplify 02 · mockup ฉบับ 3) ----------
+  // กลุ่มลงมือได้อยู่บน (การ์ดพร้อมปุ่ม) · กลุ่มบอกให้รู้พับไว้ล่าง (รายการสั้น) · ทำจากรายการแล้วโหลดหน้าใหม่พร้อมข้อความสั้น
+
+  // โรลที่มีหน้างานที่ต้องทำแล้ว (ใบ 03–04 เพิ่มโรลอื่น) · ลิงก์คิวเก่าของโรลนี้พามาหน้านี้
+  var TODO_ROLES = ['LEAD'];
+
+  function hasTodo(me) {
+    return TODO_ROLES.indexOf(me.role) >= 0;
+  }
+
+  // ทำเสร็จแล้วกลับไปไหน: โรลที่มีหน้างานที่ต้องทำกลับหน้านั้น โรลอื่นกลับคิวเดิม
+  function backToList(me, view, notice) {
+    if (hasTodo(me)) return showTodo(me, notice);
+    showQueue(me, view, notice);
+  }
+
+  function showTodo(me, notice) {
+    loading('งานที่ต้องทำ');
+    api('todo')
+      .then(function (res) {
+        if (!res.ok) return showError(res.error.message);
+        renderTodo(me, res.data, notice);
+      })
+      .catch(function () { showError('โหลดงานที่ต้องทำไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
+  }
+
+  var TODO_EMPTY = { close: 'ไม่มีงานรอปิด ✓', noti: 'ไม่มีงานรอเปิด Noti ✓' };
+
+  function renderTodo(me, data, notice) {
+    var main = screen('งานที่ต้องทำ');
+    var nav = { label: '‹ งานที่ต้องทำ', go: function (n) { showTodo(me, n); } };
+    var head = el('section', 'card');
+    var top = el('div', 'card-head');
+    top.appendChild(el('h1', '', 'งานที่ต้องทำ' + (data.department ? ' · ' + data.department : '')));
+    top.appendChild(actionButton('small', 'โหลดใหม่', function () { showTodo(me); }));
+    head.appendChild(top);
+    main.appendChild(head);
+    if (notice) main.appendChild(el('p', 'success', notice));
+    var total = data.groups.reduce(function (sum, g) { return sum + g.count; }, 0);
+    if (!total) {
+      var done = el('section', 'card');
+      done.appendChild(el('p', 'todo-done', 'วันนี้ไม่มีงานรอคุณ ✓'));
+      main.appendChild(done);
+      return;
+    }
+    data.groups.filter(function (g) { return g.action; }).forEach(function (g) {
+      var card = el('section', 'card');
+      card.appendChild(groupHead('h2', g.title, g.count, false));
+      if (!g.count) card.appendChild(el('p', 'muted', TODO_EMPTY[g.code] || 'ไม่มีงาน ✓'));
+      g.jobs.forEach(function (job) { card.appendChild(todoCard(me, data, g.code, job, nav)); });
+      main.appendChild(card);
+    });
+    data.groups.filter(function (g) { return !g.action && g.count; }).forEach(function (g) {
+      var box = el('details', 'card info-group');
+      box.appendChild(groupHead('summary', g.title, g.count, true));
+      g.jobs.forEach(function (job) {
+        var line = el('button', 'mini');
+        line.type = 'button';
+        line.appendChild(el('span', '', job.title));
+        line.appendChild(el('span', '', g.code === 'assess-first' ? job.waiting : todoAge(job, data.now)));
+        line.addEventListener('click', function () { showJob(me, job.jobId, nav); });
+        box.appendChild(line);
+      });
+      if (g.code === 'pc') box.appendChild(el('p', 'notice', 'เปิดด้วยโปรแกรม "เปิด Noti" บนคอมกลาง · ถ้าโปรแกรมใช้ไม่ได้ ใส่เลข Noti เองได้ในหน้ารายละเอียดงาน'));
+      main.appendChild(box);
+    });
+  }
+
+  function groupHead(tag, title, count, quiet) {
+    var head = el(tag, 'tgroup-head');
+    head.appendChild(el(tag === 'summary' ? 'span' : 'h2', '', title));
+    head.appendChild(el('span', 'count' + (quiet || !count ? ' quiet' : ''), String(count)));
+    return head;
+  }
+
+  // "ด่วน · 2 ชม." ในรายการสั้น
+  function todoAge(job, now) {
+    var level = job.impact && Core.LEVEL[job.impact.level];
+    return [level, Core.ageText(job.createdAt, now)].filter(Boolean).join(' · ');
+  }
+
+  // การ์ดงาน 1 งานในกลุ่มลงมือได้ · แตะชื่องานเข้าหน้ารายละเอียด
+  function todoCard(me, data, code, job, nav) {
+    var card = el('div', 'tcard');
+    var info = el('button', 'tcard-info');
+    info.type = 'button';
+    var top = el('div', 'job-head');
+    top.appendChild(el('strong', '', job.title));
+    top.appendChild(listBadge(job));
+    info.appendChild(top);
+    var place = [job.areaName, job.locationDetail].filter(Boolean).join(' · ');
+    var meta = code === 'close'
+      ? [place, repairerText(job), (job.selfFix ? 'แก้เสร็จ ' : 'ซ่อมเสร็จ ') + Core.ageText(job.repairedAt || job.since, data.now) + 'ก่อน']
+      : [place, 'แจ้งมา ' + Core.ageText(job.createdAt, data.now)];
+    info.appendChild(el('small', 'muted', meta.filter(Boolean).join(' · ')));
+    info.addEventListener('click', function () { showJob(me, job.jobId, nav); });
+    if (code === 'close') {
+      card.appendChild(info);
+      var pair = el('div', 'pair');
+      pair.appendChild(pairPhoto(job.jobId, job.photoBefore, 'ก่อนซ่อม'));
+      pair.appendChild(pairPhoto(job.jobId, job.photoAfter, (job.selfFix ? 'หลังแก้' : 'หลังซ่อม') + (job.repairNote ? ' · "' + job.repairNote + '"' : '')));
+      card.appendChild(pair);
+    } else {
+      var row = el('div', 'tcard-top');
+      row.appendChild(job.thumb ? thumbImage(job.jobId, job.thumb, true) : el('div', 'thumb'));
+      row.appendChild(info);
+      card.appendChild(row);
+    }
+    var badges = impactBadges(job.impact);
+    var confirm = code === 'close' && confirmBadge(job);
+    if (confirm) badges.appendChild(confirm);
+    if (badges.childNodes.length) card.appendChild(badges);
+    if (code === 'close') {
+      var buttons = el('div', 'btn-row');
+      buttons.appendChild(actionButton('primary small', 'ปิดงาน', function () { closeSheet(me, job); }));
+      buttons.appendChild(actionButton('small', 'ส่งกลับ', function () { sendBackSheet(me, data, job); }));
+      card.appendChild(buttons);
+    } else if (job.notiReady) {
+      card.appendChild(actionButton('primary small', 'ใส่เลข Noti', function () { openNotiForm(me, job.jobId, nav); }));
+    } else {
+      card.appendChild(el('p', 'warning', job.waiting + ' ประเมินก่อน จึงจะใส่เลข Noti ได้'));
+    }
+    return card;
+  }
+
+  // "ช่าง สมชาย" · งานผู้แจ้งแก้เอง "แก้เองโดย สมชาย"
+  function repairerText(job) {
+    return job.repairedBy ? (job.selfFix ? 'แก้เองโดย ' : 'ช่าง ') + job.repairedBy : '';
+  }
+
+  function pairPhoto(jobId, fileId, caption) {
+    var figure = el('figure');
+    figure.appendChild(fileId ? thumbImage(jobId, fileId, true) : el('div', 'thumb'));
+    figure.appendChild(el('figcaption', '', caption));
+    return figure;
+  }
+
+  // แผ่นจากด้านล่าง: กดพื้นหลังหรือปุ่มยกเลิกเพื่อปิด
+  function openSheet(build) {
+    var bg = el('div', 'sheet-bg');
+    var sheet = el('div', 'sheet');
+    sheet.appendChild(el('div', 'grabber'));
+    bg.appendChild(sheet);
+    var close = function () { if (bg.parentNode) bg.parentNode.removeChild(bg); };
+    bg.addEventListener('click', function (event) { if (event.target === bg) close(); });
+    build(sheet, close);
+    document.body.appendChild(bg);
+    return close;
+  }
+
+  // ส่งคำสั่งจากปุ่มในแผ่น: ระหว่างส่งปุ่มกดไม่ได้ · ไม่สำเร็จบอกข้อความในแผ่น
+  function sheetSubmit(button, busyText, error, request, onDone) {
+    var label = button.textContent;
+    var fail = function (message) {
+      error.textContent = message;
+      error.classList.remove('hidden');
+      button.disabled = false;
+      button.textContent = label;
+    };
+    button.disabled = true;
+    button.textContent = busyText;
+    error.classList.add('hidden');
+    request()
+      .then(function (res) { return res.ok ? onDone() : fail(res.error.message); })
+      .catch(function () { fail('ส่งไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วกดอีกครั้ง'); });
+  }
+
+  // ปิดงานจากรายการ: ยังต้องติ๊กยืนยันตามกติกาเดิม (closeJob ตรวจซ้ำ)
+  function closeSheet(me, job) {
+    openSheet(function (sheet, close) {
+      sheet.appendChild(el('h2', '', 'ปิดงาน ' + job.title));
+      sheet.appendChild(el('p', 'muted', [job.jobId, job.notiNo ? 'Noti ' + Core.formatNoti(job.notiNo) : '', repairerText(job)].filter(Boolean).join(' · ')));
+      var label = el('label', 'choice');
+      var tick = document.createElement('input');
+      tick.type = 'checkbox';
+      label.appendChild(tick);
+      label.appendChild(el('span', '', 'ยืนยันว่าซ่อมเสร็จจริง'));
+      sheet.appendChild(label);
+      var error = el('p', 'error hidden');
+      sheet.appendChild(error);
+      var ok = actionButton('primary', 'ยืนยัน ปิดงาน', function () {
+        if (!tick.checked) {
+          error.textContent = 'ติ๊ก "ยืนยันว่าซ่อมเสร็จจริง" ก่อนปิดงาน';
+          error.classList.remove('hidden');
+          return;
+        }
+        sheetSubmit(ok, 'กำลังปิดงาน…', error, function () { return api('closeJob', { jobId: job.jobId, checked: true }); },
+          function () { close(); showTodo(me, 'ปิดงาน ' + job.jobId + ' แล้ว'); });
+      });
+      sheet.appendChild(ok);
+      sheet.appendChild(actionButton('', 'ยกเลิก', close));
+    });
+  }
+
+  // ข้อความเตือนในแผ่นส่งกลับ (สเปกข้อ 50): บอกช่างด้วย และ reject Noti ใน SAP
+  // สเปกให้แผนกที่ใช้โปรแกรมช่วยเปิด Noti ไม่ต้องเห็น "reject Noti" แต่โปรแกรมยัง reject ให้ไม่ได้ (sap-helper 18)
+  // จึงเตือนทุกแผนกไปก่อน · ใบ 18 เสร็จแล้วค่อยตัดออกสำหรับแผนกที่ Core.usesHelper
+  function sendBackWarning(selfFix) {
+    if (selfFix) return 'งานกลับไปรอเปิด Noti · ผู้แจ้งแก้ใหม่ได้ หรือเปิด Noti ส่งช่าง';
+    return 'บอกช่างด้วย และ reject Noti ใน SAP · งานกลับไปรอซ่อมพร้อมป้าย "ส่งกลับ"';
+  }
+
+  // ส่งกลับจากรายการ: บังคับเหตุผล (sendBack ตรวจซ้ำ)
+  function sendBackSheet(me, data, job) {
+    openSheet(function (sheet, close) {
+      sheet.appendChild(el('h2', '', job.selfFix ? 'ส่งกลับ' : 'ส่งกลับให้ช่าง'));
+      sheet.appendChild(el('p', 'muted', job.title + ' · ' + job.jobId));
+      var form = el('form');
+      form.noValidate = true;
+      var reason = '';
+      textArea(form, 'reason', 'ยังไม่เรียบร้อยตรงไหน (บังคับ)', 'เช่น ยังมีน้ำซึมที่ข้อต่อด้านล่าง', '', function (text) { reason = text; });
+      sheet.appendChild(form);
+      sheet.appendChild(el('p', 'warning', sendBackWarning(job.selfFix)));
+      var error = el('p', 'error hidden');
+      sheet.appendChild(error);
+      var ok = actionButton('primary', 'ส่งกลับ', function () {
+        var fields = reason.trim() ? {} : { reason: 'กรุณาบอกว่ายังไม่เรียบร้อยตรงไหน' };
+        showFieldErrors(form, fields);
+        if (fields.reason) return;
+        sheetSubmit(ok, 'กำลังส่ง…', error, function () { return api('sendBack', { jobId: job.jobId, reason: reason.trim() }); },
+          function () { close(); showTodo(me, 'ส่ง ' + job.jobId + ' กลับแล้ว'); });
+      });
+      form.addEventListener('submit', function (event) { event.preventDefault(); ok.click(); });
+      sheet.appendChild(ok);
+      sheet.appendChild(actionButton('', 'ยกเลิก', close));
+    });
   }
 
   // ---------- คิวงาน (ใบงาน 10, 13, 14) และงานทั้งหมด (ใบงาน 15) ----------
@@ -3622,6 +3875,11 @@
     }
     if (page === 'my') return showMyJobs(me);
     if (page === 'job') return showJob(me, params.get('id'));
+    // app-simplify 02: ลิงก์คิวเก่า (เมนูและการ์ดเก่า) ของโรลที่มีหน้างานที่ต้องทำ พาไปหน้านั้น
+    if (page === 'todo' || ((page === 'queue-noti' || page === 'queue-close') && hasTodo(me))) {
+      if (hasTodo(me)) return showTodo(me);
+      return showError('หน้านี้ยังไม่เปิดให้โรลของคุณ ใช้ปุ่มในเมนูแชทแทน');
+    }
     if (page === 'queue-noti' || page === 'queue-close') {
       if (Core.LEAD_ROLES.indexOf(me.role) >= 0 || me.role === 'ADMIN') return showQueue(me, page.slice(6));
       return showError('หน้านี้สำหรับหัวหน้ากะ จป และแอดมิน');

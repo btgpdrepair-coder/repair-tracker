@@ -743,6 +743,24 @@ var Core = (function () {
     };
   }
 
+  // คำสั้นของผู้ประเมินที่ค้าง ใช้ในรายการงานที่ต้องทำ ("รอ จป" · "รอหัวหน้าแผนก และ จป")
+  var WAIT_SHORT = { DEPT: 'หัวหน้าแผนก', SAFETY: 'จป' };
+  function waitingShort(waiting) {
+    return waiting.length ? 'รอ ' + waiting.map(function (k) { return WAIT_SHORT[k]; }).join(' และ ') : '';
+  }
+
+  // app-simplify 02: แผนกที่ใช้โปรแกรมบนคอมแล้ว (Config SAP_HELPER_DEPTS คั่นด้วยจุลภาค · ว่าง = ยังไม่มี)
+  // แผนกในรายชื่อ: มือถือบอกแค่ "ไปเปิด Noti ที่คอมกลาง" · ใส่เลข Noti เองเป็นทางสำรองในหน้ารายละเอียดงาน
+  function helperDepartments(config) {
+    return text((config || {}).SAP_HELPER_DEPTS).split(',').map(function (d) { return d.trim(); }).filter(Boolean);
+  }
+
+  // สวิตช์ใหญ่ SAP_HELPER_ON ปิด = โปรแกรมทุกเครื่องหยุด ทุกแผนกกลับไปใส่เลข Noti ในแอป
+  function usesHelper(config, department) {
+    var dept = text(department).trim();
+    return helperOn(config) && dept !== '' && helperDepartments(config).indexOf(dept) >= 0;
+  }
+
   // ลำดับความด่วนสำหรับเรียงคิว: ด่วนมาก 0 · ด่วน 1 · อื่น ๆ 9
   function levelRank(level) {
     return level === 'URGENT' ? 0 : level === 'HIGH' ? 1 : 9;
@@ -1459,6 +1477,9 @@ var Core = (function () {
     assessorsFor: assessorsFor,
     impactInfo: impactInfo,
     assessFirstFrom: assessFirstFrom,
+    waitingShort: waitingShort,
+    helperDepartments: helperDepartments,
+    usesHelper: usesHelper,
     assessFirstApplies: assessFirstApplies,
     notiGate: notiGate,
     helperOn: helperOn,

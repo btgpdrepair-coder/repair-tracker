@@ -168,6 +168,20 @@
       email.disabled = noEmail.checked;
       if (noEmail.checked) email.value = '';
     });
+    // sap-helper 04: หัวหน้ากะและ จป ต้องใส่อีเมล ซ่อนช่อง "ไม่มีอีเมล" และบอกเหตุผลใต้ช่อง
+    // (.choice อยู่หลัง .hidden ใน style.css จึงซ่อนด้วย style.display เหมือนช่อง SAP ด้านล่าง)
+    var emailHint = el('small', 'muted', 'หัวหน้ากะและ จป ต้องใส่อีเมล ใช้กรอกผู้แจ้งใน SAP แทนเมื่อคนแจ้งไม่มีอีเมล');
+    emailHint.style.display = 'none';
+    emailBox.insertBefore(emailHint, noEmailLabel);
+    function syncEmailRule() {
+      var required = Core.emailRequired(roleSelect.value);
+      noEmailLabel.style.display = required ? 'none' : '';
+      emailHint.style.display = required ? '' : 'none';
+      if (required && noEmail.checked) {
+        noEmail.checked = false;
+        email.disabled = false;
+      }
+    }
 
     // โรลที่ขอเป็นดรอปดาวน์ (เจ้าของขอ 31 ต.ค. 2026 · หน้าสั้นลง) คำอธิบายของโรลที่เลือกขึ้นใต้ช่อง
     var roleSelect = document.createElement('select');
@@ -183,6 +197,7 @@
     var roleHint = el('small', 'muted', '');
     roleSelect.parentNode.insertBefore(roleHint, roleSelect.nextSibling);
     roleSelect.addEventListener('change', function () { roleHint.textContent = ROLE_HINT[roleSelect.value] || ''; });
+    roleSelect.addEventListener('change', syncEmailRule);
 
     var consentBox = el('div', 'field consent');
     consentBox.dataset.field = 'consent';
@@ -354,6 +369,13 @@
       (res.data.departmentsWithoutHead || []).forEach(function (dept) {
         main.appendChild(el('p', 'warning', '⚠️ แผนก ' + dept + ' ยังไม่มีหัวหน้าแผนก งานที่กระทบของแผนกนี้จะค้าง "รอประเมิน" ให้ตั้งหัวหน้าแผนกของแผนกนี้อย่างน้อย 1 คน'));
       });
+      // sap-helper 04: หัวหน้ากะและ จป ที่ยังไม่มีอีเมล (ลงทะเบียนก่อนกติกานี้) ใช้ระบบได้ แต่ Reported By ใน SAP อาจว่าง
+      var noMail = res.data.usersWithoutEmail || [];
+      if (noMail.length) {
+        main.appendChild(el('p', 'warning', '⚠️ หัวหน้ากะและ จป ที่ยังไม่มีอีเมล ' + noMail.length + ' คน: '
+          + noMail.map(function (u) { return u.name + ' (' + (ROLE_LABEL[u.role] || u.role) + ' แผนก' + u.department + ')'; }).join(', ')
+          + ' · ใช้ระบบได้ตามปกติ แต่โปรแกรมเปิด Noti จะเว้นช่อง Reported By ให้กรอกเองเมื่อผู้แจ้งก็ไม่มีอีเมล · ขออีเมลแล้วใส่ที่ชีต Users คอลัมน์ Email'));
+      }
       var users = res.data.users;
       var pending = users.filter(function (u) { return u.status === 'PENDING'; });
       var approved = users.filter(function (u) { return u.status === 'APPROVED'; });
@@ -377,6 +399,7 @@
         info.appendChild(el('strong', '', u.realName || u.lineName));
         info.appendChild(el('small', 'muted', 'ขอเป็น' + (ROLE_LABEL[u.requestedRole] || u.requestedRole)));
         if (u.canNoti) info.appendChild(badge('เปิด Noti ใน SAP ได้', 'info'));
+        if (Core.emailRequired(u.requestedRole) && !u.hasEmail) info.appendChild(badge('ไม่มีอีเมล', 'warn'));
         // แอดมินแก้แผนกที่กรอกผิดได้ก่อนกดอนุมัติ
         info.appendChild(departmentSelect(u));
         item.appendChild(info);
@@ -482,6 +505,8 @@
       api(action, payload)
         .then(function (res) {
           if (!res.ok) window.alert(res.error.message);
+          // sap-helper 04: อนุมัติหรือเปลี่ยนโรลเป็นหัวหน้ากะ/จป ให้คนที่ไม่มีอีเมล ทำได้แต่บอกแอดมิน
+          else if (res.data && res.data.warning) window.alert('⚠️ ' + res.data.warning);
           showUsers(me);
         })
         .catch(function () {

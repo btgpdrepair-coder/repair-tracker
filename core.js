@@ -108,6 +108,19 @@ var Core = (function () {
     return email.length <= EMAIL_MAX && EMAIL_PATTERN.test(email) ? email : '';
   }
 
+  // sap-helper 04: โรลที่ต้องมีอีเมล (หัวหน้ากะ จป) · อีเมลของคนเปิด Noti ใช้แทนเมื่อผู้แจ้งไม่มีอีเมล
+  var EMAIL_REQUIRED_ROLES = ['LEAD', 'SAFETY'];
+  function emailRequired(role) {
+    return EMAIL_REQUIRED_ROLES.indexOf(role) !== -1;
+  }
+
+  // คำเตือนแอดมินเมื่ออนุมัติหรือเปลี่ยนโรลเป็นหัวหน้ากะ/จป ให้คนที่ยังไม่มีอีเมล (names = ชื่อคนเหล่านั้น) · ไม่มีคืน ''
+  function missingEmailWarning(names) {
+    if (!names || !names.length) return '';
+    return names.join(', ') + ' ยังไม่มีอีเมล · ใช้ระบบได้ตามปกติ แต่โปรแกรมเปิด Noti จะเว้นช่อง Reported By ให้กรอกเองเมื่อผู้แจ้งก็ไม่มีอีเมล'
+      + ' · ใส่อีเมลได้ที่ชีต Users คอลัมน์ Email';
+  }
+
   // แปลงเวลาเป็นข้อความเวลาไทย เช่น 2026-10-28 08:00:00 (ไทยไม่มีเวลาออมแสง จึงบวก 7 ชั่วโมงได้ตรง ๆ)
   function formatTime(date) {
     var shifted = new Date(date.getTime() + 7 * 60 * 60 * 1000);
@@ -150,8 +163,13 @@ var Core = (function () {
     if (input.consent !== true) fields.consent = 'กรุณาติ๊กรับทราบข้อความแจ้งเรื่องข้อมูลก่อนส่ง';
 
     // ใบงาน 31: อีเมลหรือติ๊ก "ไม่มีอีเมล" อย่างใดอย่างหนึ่ง · หน้าแอปรุ่นเก่าที่ไม่ส่งช่องนี้ยังลงทะเบียนได้ (อีเมลว่าง)
+    // sap-helper 04: หัวหน้ากะและ จป ต้องใส่อีเมล ไม่มีตัวเลือก "ไม่มีอีเมล" (ใช้เป็น Reported By สำรองใน SAP)
     var email = '';
-    if (input.noEmail === true) email = NO_EMAIL;
+    if (emailRequired(input.requestedRole)) {
+      email = String(input.email == null ? '' : input.email).trim();
+      if (!email || input.noEmail === true) fields.email = 'หัวหน้ากะและ จป ต้องใส่อีเมล';
+      else if (email.length > EMAIL_MAX || !EMAIL_PATTERN.test(email)) fields.email = 'รูปแบบอีเมลไม่ถูกต้อง';
+    } else if (input.noEmail === true) email = NO_EMAIL;
     else if (input.email !== undefined) {
       email = String(input.email == null ? '' : input.email).trim();
       if (!email) fields.email = 'กรุณากรอกอีเมล หรือติ๊ก "ไม่มีอีเมล"';
@@ -1403,6 +1421,8 @@ var Core = (function () {
     sapLockMinutes: sapLockMinutes,
     sapLockInfo: sapLockInfo,
     usableEmail: usableEmail,
+    emailRequired: emailRequired,
+    missingEmailWarning: missingEmailWarning,
     sapDate: sapDate,
     formatNoti: formatNoti,
     NOTE_MAX: NOTE_MAX,

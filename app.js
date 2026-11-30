@@ -3364,8 +3364,8 @@
   // ---------- งานที่ต้องทำ (app-simplify 02 · mockup ฉบับ 3) ----------
   // กลุ่มลงมือได้อยู่บน (การ์ดพร้อมปุ่ม) · กลุ่มบอกให้รู้พับไว้ล่าง (รายการสั้น) · ทำจากรายการแล้วโหลดหน้าใหม่พร้อมข้อความสั้น
 
-  // โรลที่มีหน้างานที่ต้องทำแล้ว (ใบ 03–04 เพิ่มโรลอื่น) · ลิงก์คิวเก่าของโรลนี้พามาหน้านี้
-  var TODO_ROLES = ['LEAD'];
+  // โรลที่มีหน้างานที่ต้องทำแล้ว (ใบ 04 เพิ่มโรลอื่น) · ลิงก์คิวเก่าของโรลนี้พามาหน้านี้
+  var TODO_ROLES = ['LEAD', 'SAFETY', 'DEPT_HEAD'];
 
   function hasTodo(me) {
     return TODO_ROLES.indexOf(me.role) >= 0;
@@ -3387,7 +3387,12 @@
       .catch(function () { showError('โหลดงานที่ต้องทำไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
   }
 
-  var TODO_EMPTY = { close: 'ไม่มีงานรอปิด ✓', noti: 'ไม่มีงานรอเปิด Noti ✓' };
+  var TODO_EMPTY = { close: 'ไม่มีงานรอปิด ✓', noti: 'ไม่มีงานรอเปิด Noti ✓', assess: 'ไม่มีงานรอคุณประเมิน ✓', follow: 'ไม่มีงานรอคำตอบ ✓' };
+
+  // กลุ่มลงมือได้ที่ว่างแล้วไม่ต้องแสดง: ประเมินแทน (ทางสำรอง) · งานหัวหน้ากะของ จป (กลุ่มหลักของ จป คือประเมิน)
+  function hideEmpty(me, group) {
+    return !group.count && (group.code === 'assess-proxy' || (me.role === 'SAFETY' && group.code !== 'assess'));
+  }
 
   function renderTodo(me, data, notice) {
     var main = screen('งานที่ต้องทำ');
@@ -3406,7 +3411,7 @@
       main.appendChild(done);
       return;
     }
-    data.groups.filter(function (g) { return g.action; }).forEach(function (g) {
+    data.groups.filter(function (g) { return g.action && !hideEmpty(me, g); }).forEach(function (g) {
       var card = el('section', 'card');
       card.appendChild(groupHead('h2', g.title, g.count, false));
       if (!g.count) card.appendChild(el('p', 'muted', TODO_EMPTY[g.code] || 'ไม่มีงาน ✓'));
@@ -3419,12 +3424,22 @@
       g.jobs.forEach(function (job) {
         var line = el('button', 'mini');
         line.type = 'button';
-        line.appendChild(el('span', '', job.title));
-        line.appendChild(el('span', '', g.code === 'assess-first' ? job.waiting : todoAge(job, data.now)));
+        if (g.code === 'proxied') {
+          // app-simplify 03: "หัวหน้าแผนก (แทน จป): Low" ใต้ชื่องาน · ขวา = ประเมินเมื่อไร
+          var left = el('span', 'mini-two');
+          left.appendChild(el('span', '', job.title));
+          left.appendChild(el('small', 'muted', job.proxied.map(proxiedText).join(' · ')));
+          line.appendChild(left);
+          line.appendChild(el('span', '', Core.ageText(job.proxied[0].at, data.now) + 'ก่อน'));
+        } else {
+          line.appendChild(el('span', '', job.title));
+          line.appendChild(el('span', '', g.code === 'assess-first' ? job.waiting : todoAge(job, data.now)));
+        }
         line.addEventListener('click', function () { showJob(me, job.jobId, nav); });
         box.appendChild(line);
       });
       if (g.code === 'pc') box.appendChild(el('p', 'notice', 'เปิดด้วยโปรแกรม "เปิด Noti" บนคอมกลาง · ถ้าโปรแกรมใช้ไม่ได้ ใส่เลข Noti เองได้ในหน้ารายละเอียดงาน'));
+      if (g.code === 'proxied') box.appendChild(el('p', 'notice', 'แตะงานเพื่อดูหรือเปลี่ยนระดับ · ผลของคุณใช้แทนผลที่ประเมินแทนได้เสมอ'));
       main.appendChild(box);
     });
   }
@@ -3442,8 +3457,15 @@
     return [level, Core.ageText(job.createdAt, now)].filter(Boolean).join(' · ');
   }
 
+  // "หัวหน้ากะ (แทนหัวหน้าแผนก): ปกติ" · "หัวหน้าแผนก (แทน จป): Low"
+  function proxiedText(p) {
+    return Core.assessorLabel(p.code, p.proxy) + ': ' + (p.hazard ? Core.HAZARD[p.hazard] : Core.LEVEL[p.level]);
+  }
+
   // การ์ดงาน 1 งานในกลุ่มลงมือได้ · แตะชื่องานเข้าหน้ารายละเอียด
   function todoCard(me, data, code, job, nav) {
+    if (code === 'assess' || code === 'assess-proxy') return assessCard(me, data, job, nav);
+    if (code === 'follow') return followCard(me, data, job, nav);
     var card = el('div', 'tcard');
     var info = el('button', 'tcard-info');
     info.type = 'button';
@@ -3483,6 +3505,151 @@
     } else {
       card.appendChild(el('p', 'warning', job.waiting + ' ประเมินก่อน จึงจะใส่เลข Noti ได้'));
     }
+    return card;
+  }
+
+  // ---------- ประเมินจากรายการ (app-simplify 03 · สเปกข้อ 8, 10, 53–54) ----------
+  // กดระดับ → ปุ่มยืนยันขึ้น (กันกดพลาด) → บันทึกด้วย assessImpact เดิม · สองช่อง = เลือกครบทั้งสองแล้วยืนยันครั้งเดียว
+  // หมายเหตุและการเปลี่ยนใจทีหลังใช้หน้าประเมินแบบละเอียดในหน้ารายละเอียดงาน
+
+  // จุดสีของปุ่มระดับ (mockup ฉบับ 3) · ความเร่งด่วน 4 ระดับ · ระดับอันตราย 5 ระดับ (ไม่อันตราย = จุดขาว)
+  var LEVEL_DOT = { URGENT: 'l1', HIGH: 'l2', NORMAL: 'l3', LOW: 'l4' };
+  var HAZARD_DOT = { CRITICAL: 'l1', SERIOUS: 'l2', MODERATE: 'l3', MINOR: 'l4', NONE: 'l0' };
+
+  function assessCard(me, data, job, nav) {
+    var card = el('div', 'tcard');
+    var info = el('button', 'tcard-info');
+    info.type = 'button';
+    info.appendChild(el('strong', '', job.title));
+    // จป เห็นงานทุกแผนก จึงบอกแผนกด้วย
+    var place = [me.role === 'SAFETY' ? job.department : '', job.areaName, job.locationDetail].filter(Boolean).join(' · ');
+    info.appendChild(el('small', 'muted', [place, 'แจ้งมา ' + Core.ageText(job.createdAt, data.now)].filter(Boolean).join(' · ')));
+    info.addEventListener('click', function () { showJob(me, job.jobId, nav); });
+    var top = el('div', 'tcard-top');
+    top.appendChild(job.thumb ? thumbImage(job.jobId, job.thumb, true) : el('div', 'thumb'));
+    top.appendChild(info);
+    card.appendChild(top);
+    var a = job.assess;
+    var badges = el('span', 'badges');
+    a.impacts.forEach(function (c) { badges.appendChild(badge(Core.IMPACT[c], 'warn')); });
+    // ผลที่มีแล้ว เช่น "จป: High" ให้หัวหน้าแผนกเห็นก่อนกดความเร่งด่วน
+    a.results.forEach(function (r) {
+      badges.appendChild(badge(Core.assessorLabel(r.code, r.proxy) + ': ' + (r.hazard ? Core.HAZARD[r.hazard] : Core.LEVEL[r.level]), 'ok'));
+    });
+    card.appendChild(badges);
+
+    var form = data.assessForm || { hazardLevels: {}, levelDays: {} };
+    var picks = {};
+    var found = Core.FOUND_FROM_GENERAL;
+    var proxy = a.slots.some(function (s) { return s.as !== 'SELF'; });
+    var labelled = a.slots.length > 1 || proxy;
+    var confirm = actionButton('primary hidden', 'ยืนยัน', function () { save(); });
+    var error = el('p', 'error hidden');
+    var summary = function () {
+      return a.slots.map(function (s) {
+        if (s.code === 'DEPT') return Core.LEVEL[picks.DEPT];
+        if (picks.SAFETY === Core.HAZARD_NONE) return 'ไม่อันตราย (เอาความปลอดภัยออก)';
+        var counts = form.hazardLevels[picks.SAFETY];
+        return Core.HAZARD[picks.SAFETY] + (counts ? ' (นับเป็น ' + Core.LEVEL[counts] + ')' : '');
+      }).join(' · ');
+    };
+    var update = function () {
+      var ready = a.slots.every(function (s) { return picks[s.code]; });
+      confirm.classList.toggle('hidden', !ready);
+      if (ready) confirm.textContent = 'ยืนยัน: ' + summary();
+    };
+    a.slots.forEach(function (s) {
+      var safety = s.code === 'SAFETY';
+      if (labelled) {
+        var title = safety ? 'ระดับอันตราย' : 'ระดับความเร่งด่วน';
+        card.appendChild(el('small', 'slot-label', title + (s.as !== 'SELF' ? ' (แทน' + (safety ? ' ' : '') + Core.ASSESSOR[s.code] + ')' : '')));
+      }
+      var codes = safety ? Core.HAZARD_ORDER : Core.LEVEL_ORDER;
+      var quick = el('div', 'quick');
+      codes.forEach(function (c) {
+        var none = safety && c === Core.HAZARD_NONE;
+        var button = el('button', none ? 'wide' : '');
+        button.type = 'button';
+        button.setAttribute('aria-pressed', 'false');
+        button.appendChild(el('span', 'dot ' + (safety ? HAZARD_DOT[c] : LEVEL_DOT[c])));
+        button.appendChild(document.createTextNode(none ? 'ไม่อันตราย (เอาความปลอดภัยออก)' : safety ? Core.HAZARD[c] : Core.LEVEL[c]));
+        button.addEventListener('click', function () {
+          picks[s.code] = c;
+          Array.prototype.forEach.call(quick.children, function (b, i) { b.setAttribute('aria-pressed', String(codes[i] === c)); });
+          update();
+        });
+        quick.appendChild(button);
+      });
+      card.appendChild(quick);
+      if (safety) {
+        var select = document.createElement('select');
+        select.className = 'found-from';
+        select.setAttribute('aria-label', 'พบจาก');
+        Core.FOUND_FROM_ORDER.forEach(function (c) {
+          var option = el('option', '', (c === Core.FOUND_FROM_GENERAL ? 'พบจาก: ' : '') + Core.FOUND_FROM[c]);
+          option.value = c;
+          select.appendChild(option);
+        });
+        select.addEventListener('change', function () { found = select.value; });
+        card.appendChild(select);
+      } else {
+        var days = form.levelDays;
+        card.appendChild(el('small', 'muted', 'กำหนดแก้: ' + ['URGENT', 'HIGH', 'NORMAL'].filter(function (l) { return days[l]; })
+          .map(function (l) { return Core.LEVEL[l] + ' ' + days[l] + ' วัน'; }).join(' · ')));
+      }
+    });
+    if (proxy) {
+      card.appendChild(el('small', 'muted', 'ระบบจดว่าคุณประเมินแทน' + (a.slots.some(function (s) { return s.as === 'LEAD'; }) ? ' เพราะงานรอประเมินเกินกำหนด' : '') +
+        ' · ผู้ประเมินตัวจริงเปลี่ยนผลทีหลังได้'));
+    }
+    card.appendChild(error);
+    card.appendChild(confirm);
+    var more = el('button', 'link', 'ประเมินแบบละเอียด / ใส่หมายเหตุ');
+    more.type = 'button';
+    more.addEventListener('click', function () { showJob(me, job.jobId, nav); });
+    card.appendChild(more);
+
+    function save() {
+      var payload = { jobId: job.jobId, foundFrom: found };
+      if (a.slots.length > 1) payload.assessors = a.slots.map(function (s) { return s.code; });
+      else payload.assessor = a.slots[0].code;
+      if (picks.DEPT) payload.level = picks.DEPT;
+      if (picks.SAFETY) payload.hazard = picks.SAFETY;
+      var text = summary();
+      sheetSubmit(confirm, 'กำลังบันทึก…', error, function () { return api('assessImpact', payload); },
+        function () { showTodo(me, 'บันทึกการประเมิน ' + job.jobId + ' แล้ว: ' + text); });
+    }
+    return card;
+  }
+
+  // ---------- รอคำตอบ · ต้องตาม (หัวหน้าแผนก · สเปกข้อ 11) ----------
+  // ปุ่มบันทึกการตามเปิดฟอร์มเดิมของหน้ารายละเอียดงาน (addFollowUp) บันทึกแล้วกลับหน้านี้
+  function followCard(me, data, job, nav) {
+    var card = el('div', 'tcard');
+    var info = el('button', 'tcard-info');
+    info.type = 'button';
+    var head = el('div', 'job-head');
+    head.appendChild(el('strong', '', job.title));
+    head.appendChild(listBadge(job, true));
+    info.appendChild(head);
+    var f = job.followUp || {};
+    var said = f.reason ? 'นัดตาม ' + dayMonth(f.nextDate) + ' ถึงแล้ว · ช่างบอก "' + f.reason + '"' : 'ยังไม่มีใครบอกว่าช้าเพราะอะไร';
+    info.appendChild(el('small', 'muted', [job.notiNo ? 'Noti ' + Core.formatNoti(job.notiNo) : '', said].filter(Boolean).join(' · ')));
+    info.addEventListener('click', function () { showJob(me, job.jobId, nav); });
+    var top = el('div', 'tcard-top');
+    top.appendChild(job.thumb ? thumbImage(job.jobId, job.thumb, true) : el('div', 'thumb'));
+    top.appendChild(info);
+    card.appendChild(top);
+    card.appendChild(actionButton('primary small', 'บันทึกการตาม', function () {
+      loading('บันทึกการตาม');
+      api('jobDetail', { jobId: job.jobId })
+        .then(function (res) {
+          if (!res.ok) return showError(res.error.message);
+          if (!res.data.followUpForm) return showTodo(me, 'งาน ' + job.jobId + ' ไม่ได้กำลังซ่อมแล้ว');
+          showFollowUp(me, res.data, nav);
+        })
+        .catch(function () { showError('โหลดงานไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
+    }));
     return card;
   }
 
@@ -3876,7 +4043,7 @@
     if (page === 'my') return showMyJobs(me);
     if (page === 'job') return showJob(me, params.get('id'));
     // app-simplify 02: ลิงก์คิวเก่า (เมนูและการ์ดเก่า) ของโรลที่มีหน้างานที่ต้องทำ พาไปหน้านั้น
-    if (page === 'todo' || ((page === 'queue-noti' || page === 'queue-close') && hasTodo(me))) {
+    if (page === 'todo' || ((page === 'queue-noti' || page === 'queue-close' || page === 'queue-assess') && hasTodo(me))) {
       if (hasTodo(me)) return showTodo(me);
       return showError('หน้านี้ยังไม่เปิดให้โรลของคุณ ใช้ปุ่มในเมนูแชทแทน');
     }

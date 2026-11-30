@@ -402,3 +402,14 @@ button.mini span:last-child { color: var(--muted); font-size: 14px; flex-shrink:
 .sheet { width: 100%; max-height: 90vh; overflow-y: auto; background: var(--surface); border-radius: 18px 18px 0 0; padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
 .sheet h2 { font-size: 18px; margin: 0; }
 .grabber { width: 40px; height: 4px; border-radius: 2px; background: var(--line); align-self: center; }
+/* app-simplify 03: ปุ่มระดับกดเดียวพร้อมจุดสี (mockup ฉบับ 3) · กดแล้วปุ่มยืนยันขึ้นด้านล่าง */
+.quick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.quick button { min-height: 44px; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; }
+.quick button.wide { grid-column: span 2; }
+.quick button[aria-pressed="true"] { border: 2px solid var(--primary); background: var(--field); }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.dot.l1 { background: #B42318; } .dot.l2 { background: #E8590C; } .dot.l3 { background: #1D4F8A; } .dot.l4 { background: #9DB3AE; } .dot.l0 { background: #FFFFFF; border: 2px solid #9DB3AE; }
+.slot-label { font-size: 14px; font-weight: 700; color: var(--text); }
+select.found-from { min-height: 44px; font-size: 15px; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; background: var(--surface); color: var(--text); }
+.mini-two { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mini-two small { font-size: 13px; }

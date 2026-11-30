@@ -1227,7 +1227,9 @@ var Core = (function () {
       // ใบงาน 25: ผู้แจ้งแก้เองแล้วส่งหลักฐาน เฉพาะเมื่อสวิตช์ปิดงานโดยไม่เปิด Noti เปิดอยู่
       selfFix: ownReporter && noNoti && s === JOB_STATUS.PENDING_NOTI,
       // บันทึกการตาม (ใบงาน 21): คนโดนตาม ช่าง Planner และแอดมิน เฉพาะงานกำลังซ่อม
-      followUp: ['TECH', 'PLANNER', 'ADMIN'].indexOf(user.Role) >= 0 && s === JOB_STATUS.IN_REPAIR,
+      // app-simplify 03: หัวหน้าแผนก (คนตาม) จดคำตอบที่ได้จากช่างเองได้ เฉพาะงานแผนกตัวเอง (สเปกข้อ 11)
+      followUp: (['TECH', 'PLANNER', 'ADMIN'].indexOf(user.Role) >= 0 || (user.Role === 'DEPT_HEAD' && job.Department === user.Department)) &&
+        s === JOB_STATUS.IN_REPAIR,
       cancelReasons: reasons,
     };
   }
@@ -1455,6 +1457,7 @@ var Core = (function () {
     IMPACT_NONE_LABEL: IMPACT_NONE_LABEL,
     LEVEL: LEVEL,
     LEVEL_ORDER: LEVEL_ORDER,
+    LEVEL_DAYS: LEVEL_DAYS,
     validateImpacts: validateImpacts,
     ASSESSOR: ASSESSOR,
     HAZARD: HAZARD,
@@ -1473,6 +1476,7 @@ var Core = (function () {
     parseAssessNote: parseAssessNote,
     assessorLabel: assessorLabel,
     ASSESS_PROXY: ASSESS_PROXY,
+    ASSESS_SELF: ASSESS_SELF,
     canEditImpact: canEditImpact,
     assessorsFor: assessorsFor,
     impactInfo: impactInfo,

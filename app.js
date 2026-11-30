@@ -98,6 +98,7 @@
     devices: ['listDevices'],
     all: ['listJobs', { view: 'all' }],
     todo: ['todo'],
+    overview: ['overview'],
     'queue-noti': ['listJobs', { view: 'noti' }],
     'queue-close': ['listJobs', { view: 'close' }],
     'queue-repair': ['listJobs', { view: 'repair' }],
@@ -4043,22 +4044,120 @@
     card.appendChild(head);
     if (!shown.length) card.appendChild(el('p', 'muted', 'ไม่มีงานในกลุ่มนี้'));
     var nav = { label: '‹ งานทั้งหมด', go: function () { showAllJobs(me, filters); } };
-    shown.forEach(function (job) {
-      var item = el('button', 'job');
-      item.type = 'button';
-      item.addEventListener('click', function () { showJob(me, job.jobId, nav); });
-      var top = el('div', 'job-head');
-      top.appendChild(el('strong', '', job.title));
-      top.appendChild(listBadge(job, true));
-      item.appendChild(top);
-      var parts = me.role === 'LEAD' || me.role === 'DEPT_HEAD' ? [] : [job.department];
-      item.appendChild(el('small', 'muted', parts.concat([job.areaName, Core.ageText(job.createdAt, data.now)]).filter(Boolean).join(' · ')));
-      if (job.followUp) item.appendChild(followUpBadges(job.followUp));
-      if (job.impact) item.appendChild(impactBadges(job.impact));
-      item.appendChild(el('small', 'muted', job.jobId));
-      card.appendChild(item);
-    });
+    shown.forEach(function (job) { card.appendChild(jobRow(me, job, data.now, nav)); });
     main.appendChild(card);
+  }
+
+  // งาน 1 แถวในงานทั้งหมดและภาพรวม: ชื่อ ป้ายสถานะ แผนก (ถ้าดูหลายแผนก) พื้นที่ อายุงาน ป้ายการตามและผลกระทบ
+  function jobRow(me, job, now, nav) {
+    var item = el('button', 'job');
+    item.type = 'button';
+    item.addEventListener('click', function () { showJob(me, job.jobId, nav); });
+    var top = el('div', 'job-head');
+    top.appendChild(el('strong', '', job.title));
+    top.appendChild(listBadge(job, true));
+    item.appendChild(top);
+    var parts = me.role === 'LEAD' || me.role === 'DEPT_HEAD' ? [] : [job.department];
+    item.appendChild(el('small', 'muted', parts.concat([job.areaName, Core.ageText(job.createdAt, now)]).filter(Boolean).join(' · ')));
+    if (job.followUp) item.appendChild(followUpBadges(job.followUp));
+    if (job.impact) item.appendChild(impactBadges(job.impact));
+    item.appendChild(el('small', 'muted', job.jobId));
+    return item;
+  }
+
+  // ---------- ภาพรวม (app-simplify 05 · สเปกข้อ 26–28 · mockup ฉบับ 3) ----------
+  // ตัวเลข 4 ช่อง กดแล้วเห็นรายการงานชุดนั้นด้านล่าง พร้อมตัวกรองแผนกและพื้นที่ · ปุ่มล้างกลับไปไม่เลือกช่อง
+  // ข้อมูลโหลดครั้งเดียว (คำสั่ง overview) กดช่องหรือเปลี่ยนตัวกรองไม่โหลดใหม่
+
+  var OVERVIEW_ROLES = ['PLANNER', 'DIRECTOR', 'ADMIN', 'DEPT_HEAD'];
+  var TILE_STYLE = { overdue: 'err', urgent: 'warn' };
+
+  // view = { tile: รหัสช่องที่กด ('' = ไม่ได้กด), department, area }
+  function showOverview(me, view) {
+    loading('ภาพรวม');
+    api('overview')
+      .then(function (res) {
+        if (!res.ok) return showError(res.error.message);
+        renderOverview(me, res.data, view || { tile: '', department: '', area: '' });
+      })
+      .catch(function () { showError('โหลดภาพรวมไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
+  }
+
+  function renderOverview(me, data, view) {
+    var main = screen('ภาพรวม');
+    var rerender = function () { renderOverview(me, data, view); };
+    var all = !data.scope && me.role !== 'DEPT_HEAD';
+    var card = el('section', 'card');
+    var head = el('div', 'card-head');
+    head.appendChild(el('h1', '', 'ภาพรวม · ' + (all ? 'ทุกแผนก' : data.scope || 'ไม่มีแผนก')));
+    head.appendChild(actionButton('small', 'โหลดใหม่', function () { showOverview(me, view); }));
+    card.appendChild(head);
+    var tiles = el('div', 'tiles');
+    data.tiles.forEach(function (t) {
+      var button = el('button', 'tile' + (TILE_STYLE[t.code] ? ' ' + TILE_STYLE[t.code] : ''));
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(view.tile === t.code));
+      button.appendChild(el('b', '', String(t.count)));
+      button.appendChild(el('span', '', t.label));
+      button.addEventListener('click', function () {
+        view.tile = view.tile === t.code ? '' : t.code;
+        // ตัวเลือกแผนกและพื้นที่สร้างจากงานในช่องที่กด ค่าที่เลือกไว้จากช่องก่อนอาจไม่มีในช่องใหม่
+        view.department = '';
+        view.area = '';
+        rerender();
+      });
+      tiles.appendChild(button);
+    });
+    card.appendChild(tiles);
+    // แยกตามแผนก (ดูทุกแผนกเท่านั้น)
+    if (all) {
+      data.departments.forEach(function (d) {
+        var row = el('div', 'row');
+        row.appendChild(el('span', '', d.department));
+        row.appendChild(el('span', '', 'ยังไม่จบ ' + d.open + ' · เกิน ' + d.overdue));
+        card.appendChild(row);
+      });
+    }
+    if (!view.tile) card.appendChild(el('p', 'muted', 'กดตัวเลขเพื่อดูรายการงาน'));
+    main.appendChild(card);
+    if (!view.tile) return;
+
+    var picked = data.tiles.filter(function (t) { return t.code === view.tile; })[0];
+    var inTile = data.jobs.filter(function (j) { return picked.jobIds.indexOf(j.jobId) >= 0; });
+    var list = el('section', 'card');
+    var bar = el('div', 'filter-row');
+    // งานที่ไม่มีแผนกนับเป็น "-" (ตรงกับแถวแยกตามแผนก) จึงกรองได้ด้วย
+    var deptOf = function (j) { return j.department || '-'; };
+    if (all) {
+      var depts = unique(inTile.map(deptOf)).sort();
+      bar.appendChild(filterSelect([['', 'ทุกแผนก']].concat(depts.map(function (d) { return [d, d]; })), view.department, function (v) {
+        view.department = v;
+        rerender();
+      }));
+    }
+    var areaNames = {};
+    inTile.forEach(function (j) { areaNames[j.areaCode] = j.areaName || '-'; });
+    bar.appendChild(filterSelect([['', 'ทุกพื้นที่']].concat(Object.keys(areaNames).map(function (c) { return [c, areaNames[c]]; })), view.area, function (v) {
+      view.area = v;
+      rerender();
+    }));
+    var shown = inTile.filter(function (j) {
+      return (!view.department || deptOf(j) === view.department) && (!view.area || j.areaCode === view.area);
+    });
+    var listHead = el('div', 'card-head');
+    listHead.appendChild(el('h1', '', picked.label + ' (' + shown.length + ')'));
+    listHead.appendChild(actionButton('small', '✕ ล้าง', function () {
+      view.tile = '';
+      view.department = '';
+      view.area = '';
+      rerender();
+    }));
+    list.appendChild(listHead);
+    list.appendChild(bar);
+    if (!shown.length) list.appendChild(el('p', 'muted', 'ไม่มีงานในกลุ่มนี้'));
+    var nav = { label: '‹ ภาพรวม', go: function () { showOverview(me, view); } };
+    shown.forEach(function (job) { list.appendChild(jobRow(me, job, data.now, nav)); });
+    main.appendChild(list);
   }
 
   function filterSelect(options, value, onChange) {
@@ -4209,6 +4308,10 @@
     if (page === 'queue-assess') {
       if (['SAFETY', 'DEPT_HEAD', 'ADMIN'].indexOf(me.role) >= 0) return showQueue(me, 'assess');
       return showError('หน้านี้สำหรับ จป หัวหน้าแผนก และแอดมิน');
+    }
+    if (page === 'overview') {
+      if (OVERVIEW_ROLES.indexOf(me.role) >= 0) return showOverview(me);
+      return showError('หน้าภาพรวมสำหรับ Planner ผอ. หัวหน้าแผนก และแอดมิน');
     }
     if (page === 'all') {
       if (me.role !== 'STAFF') return showAllJobs(me);

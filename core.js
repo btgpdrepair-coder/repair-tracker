@@ -117,7 +117,7 @@ var Core = (function () {
   // คำเตือนแอดมินเมื่ออนุมัติหรือเปลี่ยนโรลเป็นหัวหน้ากะ/จป ให้คนที่ยังไม่มีอีเมล (names = ชื่อคนเหล่านั้น) · ไม่มีคืน ''
   function missingEmailWarning(names) {
     if (!names || !names.length) return '';
-    return names.join(', ') + ' ยังไม่มีอีเมล · ใช้ระบบได้ตามปกติ แต่โปรแกรมเปิด Noti จะเว้นช่อง Reported By ให้กรอกเองเมื่อผู้แจ้งก็ไม่มีอีเมล'
+    return names.join(', ') + ' ยังไม่มีอีเมล · ใช้ระบบได้ตามปกติ แต่โปรแกรมเปิด Noti จะเว้นช่อง Requester E-mail ให้กรอกเองเมื่อผู้แจ้งก็ไม่มีอีเมล'
       + ' · ใส่อีเมลได้ที่ชีต Users คอลัมน์ Email';
   }
 
@@ -163,7 +163,7 @@ var Core = (function () {
     if (input.consent !== true) fields.consent = 'กรุณาติ๊กรับทราบข้อความแจ้งเรื่องข้อมูลก่อนส่ง';
 
     // ใบงาน 31: อีเมลหรือติ๊ก "ไม่มีอีเมล" อย่างใดอย่างหนึ่ง · หน้าแอปรุ่นเก่าที่ไม่ส่งช่องนี้ยังลงทะเบียนได้ (อีเมลว่าง)
-    // sap-helper 04: หัวหน้ากะและ จป ต้องใส่อีเมล ไม่มีตัวเลือก "ไม่มีอีเมล" (ใช้เป็น Reported By สำรองใน SAP)
+    // sap-helper 04: หัวหน้ากะและ จป ต้องใส่อีเมล ไม่มีตัวเลือก "ไม่มีอีเมล" (ใช้เป็น Requester E-mail สำรองใน SAP)
     var email = '';
     if (emailRequired(input.requestedRole)) {
       email = String(input.email == null ? '' : input.email).trim();
@@ -1094,12 +1094,18 @@ var Core = (function () {
   // ช่องที่คนต้องเติมเองในจอ SAP ก่อนกด Save (กล่อง [เปิด] ในโปรแกรม · สเปกข้อ 36)
   // งานรั่วไม่อยู่ในนี้: กล่องให้เลือกชนิดก่อนเริ่มกรอก
   function iw21Manual(draft) {
-    var out = ['Reported By: ใส่ User SAP ของผู้แจ้ง (SAP บังคับ ระบบไม่กรอกให้)'];
+    var out = [
+      'Reported By: ใส่ชื่อของคุณ (คนเปิด Noti) แบบ EN.ชื่อ (SAP บังคับ ระบบไม่กรอกให้)',
+      'Coding: เลือกอาการจากรายการของ SAP (SAP บังคับ ระบบไม่กรอกให้)',
+    ];
     if (draft.unsure.indexOf('NO_EQUIPMENT') >= 0) out.push('Equipment: ผู้แจ้งไม่ได้เลือกเครื่องจากรายการ ใส่เองถ้ามี');
     if (draft.unsure.indexOf('NO_LOCATION') >= 0) out.push('Functional loc.: งานนี้ยังไม่มีตำแหน่ง SAP ใส่เอง');
     if (draft.unsure.indexOf('SYMPTOM_OTHER') >= 0) out.push('Short text: อาการพิมพ์เอง ระบบเว้นว่างไว้ พิมพ์เอง (ร่าง: ' + draft.shortText + ')');
     if (draft.unsure.indexOf('NOT_MACHINE') >= 0) out.push('Short text: งานอาคาร/สถานที่ ตรวจรหัส ' + draft.code);
     if (!draft.requesterEmail) out.push('Requester E-mail: ไม่มีอีเมลผู้แจ้งและของคุณ ใส่เอง (SAP บังคับ)');
+    // SAP จริง 1 ธ.ค. 2026: ใส่ Reported By แล้วกด Enter SAP เติม Planner Group · Main WorkCtr · ชื่อเครื่องเองจาก Functional loc.
+    // โปรแกรมไม่กด Enter ให้: Reported By ยังว่าง SAP จะหยุดที่ช่องบังคับและล็อกช่องอื่นเป็นสีเทา
+    out.push('กรอกครบแล้วกด Enter ก่อน: SAP เติม Planner Group และ Main WorkCtr เอง แล้วค่อยกด Save');
     return out;
   }
 
@@ -1148,6 +1154,94 @@ var Core = (function () {
     info.state = String(normalizeTime(now)) < info.expiresAt ? 'LOCKED' : 'MAYBE_OPENED';
     info.timedOut = info.state === 'MAYBE_OPENED';
     return info;
+  }
+
+  // ---------- อ่านค่าจริงกลับหลังคนกด Save (sap-helper 16) ----------
+
+  // ช่องที่คนกรอกเองเสมอ (ระบบไม่กรอก · ใบ 15) จดค่าไว้ ไม่นับเป็น "คนแก้"
+  var SAP_MANUAL_FIELDS = { REPORTED_BY: 'Reported By', CODING: 'Coding' };
+  // ช่องที่เทียบกับค่าที่โปรแกรมกรอก (ลำดับตามจอ) · Planner Group · Main WorkCtr · ชื่อตำแหน่ง/เครื่อง SAP เติมเอง ไม่เทียบ
+  var SAP_COMPARE_FIELDS = ['SHORT_TEXT', 'FUNC_LOC', 'EQUIPMENT', 'PRIORITY', 'REQUIRED_END_DATE', 'REQUIRED_END_TIME',
+    'BREAKDOWN', 'REQUESTER_EMAIL', 'DESCRIPTION'];
+
+  // ค่าเดียวกันไหม ตามสิ่งที่ SAP ทำกับค่าหลัง Save (ลองกับ SAP จริง 1 ธ.ค. 2026 · mistakes.md ข้อ 32):
+  // รหัสและอีเมลเป็นตัวใหญ่ · เครื่องอาจมี 0 นำหน้า · Description ดูที่ sapDescriptionExtra
+  function sapSameValue(key, sent, read) {
+    if (key === 'FUNC_LOC' || key === 'REQUESTER_EMAIL') return text(sent).toUpperCase() === text(read).toUpperCase();
+    if (key === 'EQUIPMENT') return sapEquipmentCode(sent) === sapEquipmentCode(read);
+    return text(sent) === text(read);
+  }
+
+  // รหัสเครื่องแบบในชีต Equipment: ตัวเลขล้วนตัด 0 นำหน้า (SAP อาจแสดงเต็ม 18 หลัก)
+  function sapEquipmentCode(v) {
+    var s = text(v).toUpperCase();
+    return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+  }
+
+  // Description หลัง Save: SAP ใส่หัวข้อ "วันเวลา ชื่อ (User SAP)" นำหน้าและตัดบรรทัดเอง (เทียบโดยไม่นับช่องว่าง)
+  // คืน null = ข้อความที่ส่งไม่อยู่ในนั้น (คนแก้) · '' = ตรง · ข้อความ = สิ่งที่คนพิมพ์ต่อท้าย (ช่องว่างหาย)
+  function sapDescriptionExtra(sent, read) {
+    var squash = function (v) { return text(v).replace(/\s+/g, ''); };
+    var at = squash(read).indexOf(squash(sent));
+    if (at < 0) return null;
+    return squash(read).slice(at + squash(sent).length);
+  }
+
+  // เทียบค่าที่โปรแกรมกรอก (sent) กับค่าที่อ่านจาก IW23 (read) ทั้งคู่เป็น { KEY: value } (สเปกข้อ 45)
+  // ช่องที่ไม่ได้อ่าน (ไม่มีใน read) ไม่ตัดสิน แต่บอกชื่อใน unread · คืน { manual, changes, unread }
+  // changes: [{ key, label, kind, from, to }] kind: EDITED (คนแก้) · ADDED (คนเติมช่องที่ระบบเว้นว่าง หรือพิมพ์ต่อท้าย Description)
+  // · REMOVED (คนลบ) · BY_EQUIPMENT (Functional loc. เปลี่ยนพร้อมเครื่อง: SAP เติมตำแหน่งตามเครื่องได้ จึงไม่ฟันว่าคนแก้ · mistakes.md ข้อ 32)
+  function sapReadBack(sent, read) {
+    sent = sent || {};
+    read = read || {};
+    var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+    var manual = Object.keys(SAP_MANUAL_FIELDS).filter(function (k) { return text(read[k]); })
+      .map(function (k) { return { key: k, label: SAP_MANUAL_FIELDS[k], value: text(read[k]) }; });
+    var changes = [];
+    var unread = [];
+    SAP_COMPARE_FIELDS.forEach(function (k) {
+      var from = text(sent[k]);
+      if (!has(read, k)) {
+        if (from) unread.push(IW21_FIELD_LABEL[k]);
+        return;
+      }
+      var to = text(read[k]);
+      if (!from && !to) return;
+      if (k === 'DESCRIPTION' && from && to) {
+        var extra = sapDescriptionExtra(from, to);
+        if (extra === '') return;
+        if (extra) {
+          changes.push({ key: k, label: 'Description (พิมพ์ต่อท้าย)', kind: 'ADDED', from: from, to: extra });
+          return;
+        }
+      } else if (from && to && sapSameValue(k, from, to)) {
+        return;
+      }
+      changes.push({ key: k, label: IW21_FIELD_LABEL[k], kind: !from ? 'ADDED' : !to ? 'REMOVED' : 'EDITED', from: from, to: to });
+    });
+    var equipmentChanged = changes.some(function (c) { return c.key === 'EQUIPMENT' && c.to; });
+    changes.forEach(function (c) { if (c.key === 'FUNC_LOC' && c.to && equipmentChanged) c.kind = 'BY_EQUIPMENT'; });
+    return { manual: manual, changes: changes, unread: unread };
+  }
+
+  // หมายเหตุของแถว SAP_RESULT: ค่าที่คนกรอกเอง แล้วช่องที่คนเติม/แก้/ลบ (ค่ายาวตัดที่ 60 ตัว)
+  function sapReadBackNote(diff) {
+    var clip = function (v) { v = text(v).replace(/\s+/g, ' '); return v.length > 60 ? v.slice(0, 60) + '…' : v; };
+    var parts = [];
+    if (diff.manual.length) parts.push('คนกรอกเอง: ' + diff.manual.map(function (m) { return m.label + ' ' + clip(m.value); }).join(' · '));
+    var kinds = { ADDED: 'คนเติม', EDITED: 'คนแก้', REMOVED: 'คนลบ', BY_EQUIPMENT: 'SAP เติมตามเครื่อง' };
+    Object.keys(kinds).forEach(function (kind) {
+      var list = diff.changes.filter(function (c) { return c.kind === kind; });
+      if (!list.length) return;
+      parts.push(kinds[kind] + ': ' + list.map(function (c) {
+        if (kind === 'ADDED') return c.label + ' ' + clip(c.to);
+        if (kind === 'REMOVED') return c.label + ' (เดิม ' + clip(c.from) + ')';
+        return c.label + ' ' + (c.from ? clip(c.from) + ' → ' : '') + clip(c.to);
+      }).join(' · '));
+    });
+    if (diff.unread.length) parts.push('อ่านไม่เจอในหน้า IW23: ' + diff.unread.join(' · '));
+    else if (!diff.changes.length) parts.push('ช่องอื่นตรงกับที่โปรแกรมกรอก');
+    return parts.join(' · ');
   }
 
   // แสดงเลข Noti ทีละ 4 หลัก เช่น 10045678 → "1004 5678"
@@ -1438,6 +1532,9 @@ var Core = (function () {
     iw21Fields: iw21Fields,
     iw21Manual: iw21Manual,
     SAP_MAYBE_SAVED: SAP_MAYBE_SAVED,
+    sapReadBack: sapReadBack,
+    sapReadBackNote: sapReadBackNote,
+    sapEquipmentCode: sapEquipmentCode,
     sapLockMinutes: sapLockMinutes,
     sapLockInfo: sapLockInfo,
     usableEmail: usableEmail,

@@ -376,7 +376,7 @@
       if (noMail.length) {
         main.appendChild(el('p', 'warning', '⚠️ หัวหน้ากะและ จป ที่ยังไม่มีอีเมล ' + noMail.length + ' คน: '
           + noMail.map(function (u) { return u.name + ' (' + (ROLE_LABEL[u.role] || u.role) + ' แผนก' + u.department + ')'; }).join(', ')
-          + ' · ใช้ระบบได้ตามปกติ แต่โปรแกรมเปิด Noti จะเว้นช่อง Reported By ให้กรอกเองเมื่อผู้แจ้งก็ไม่มีอีเมล · ขออีเมลแล้วใส่ที่ชีต Users คอลัมน์ Email'));
+          + ' · ใช้ระบบได้ตามปกติ แต่โปรแกรมเปิด Noti จะเว้นช่อง Requester E-mail ให้กรอกเองเมื่อผู้แจ้งก็ไม่มีอีเมล · ขออีเมลแล้วใส่ที่ชีต Users คอลัมน์ Email'));
       }
       var users = res.data.users;
       var pending = users.filter(function (u) { return u.status === 'PENDING'; });
@@ -1904,6 +1904,8 @@
     SAP_NOT_SAVED: 'ออกจาก IW21 โดยไม่บันทึก',
     SAP_TIMEOUT: 'เปิด Noti ที่คอม ไม่มีผลกลับมา',
     SAP_ERROR: 'โปรแกรมเปิด Noti หยุด',
+    // sap-helper 16: ค่าที่บันทึกจริงใน SAP (หมายเหตุบอกช่องที่คนกรอกเอง เติม หรือแก้)
+    SAP_RESULT: 'ค่าที่บันทึกใน SAP',
   };
 
   // nav คือหน้าที่เปิดมา { label, go(notice) } ใช้ทำปุ่มย้อนกลับ (ไม่มีถ้าเปิดจากลิงก์ตรง)

@@ -362,16 +362,6 @@ a.button-link.small { min-height: 44px; font-size: 15px; flex: 1; }
 .crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 14px; color: var(--muted); }
 .crumb button.link { min-height: 36px; padding: 0 4px; font-size: 14px; }
 
-/* ใบงาน 31: ข้อมูลสำหรับ SAP ในหน้ากรอกเลข Noti */
-.sap-card h2 { font-size: 18px; margin: 0; }
-.sap-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
-.sap-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.sap-value { white-space: pre-line; overflow-wrap: anywhere; }
-.sap-tools { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
-.sap-unsure { display: flex; flex-direction: column; gap: 8px; background: var(--warn-bg); color: var(--warn-text); border-radius: 14px; padding: 12px 14px; font-size: 15px; }
-.sap-unsure-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.sap-unsure-row button[aria-pressed="true"] { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-bg); }
-.sap-change { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: var(--field); }
 .pick-row.stack { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
 
 /* app-simplify 02: งานที่ต้องทำ (mockup ฉบับ 3) · กลุ่มลงมือได้อยู่บน กลุ่มบอกให้รู้พับไว้ล่าง */

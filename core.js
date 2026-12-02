@@ -553,7 +553,7 @@ var Core = (function () {
     var codes = (Array.isArray(value) ? value : []).map(text).filter(function (c, i, all) { return c && all.indexOf(c) === i; });
     var known = codes.every(function (c) { return c === IMPACT_NONE || IMPACT[c]; });
     var message = '';
-    if (!codes.length) message = 'กรุณาเลือกว่างานนี้กระทบอะไร';
+    if (!codes.length) message = 'กรุณาเลือกว่างานนี้ทำให้เกิดอะไร';
     else if (!known) message = 'ผลกระทบไม่ถูกต้อง';
     else if (codes.indexOf(IMPACT_NONE) >= 0 && codes.length > 1) message = 'เลือก "ไม่กระทบ" คู่กับข้ออื่นไม่ได้';
     return { ok: !message, message: message, value: codes };
@@ -931,6 +931,25 @@ var Core = (function () {
     var wanted = text(code);
     if (!wanted) return null;
     return (locations || []).filter(function (l) { return l.code === wanted; })[0] || null;
+  }
+
+  // app-simplify 08: ข้อความจาก QR ที่สแกนในแอป → หน้าที่ต้องไป { page: 'new', loc } ป้ายโซน · { page: 'pair-pc' | 'pair-sap', code } หน้าต่างโปรแกรมบนคอม
+  // รับเฉพาะลิงก์ของ LIFF แอปนี้ · อย่างอื่นคืน null (ไม่เปิดลิงก์ของคนอื่น)
+  function readQr(value, liffId) {
+    var m = /^https:\/\/liff\.line\.me\/([A-Za-z0-9-]+)\/?\?([^#]*)/.exec(text(value).trim());
+    if (!m || !liffId || m[1] !== liffId) return null;
+    var params = {};
+    try {
+      m[2].split('&').forEach(function (pair) {
+        var at = pair.indexOf('=');
+        if (at > 0) params[pair.slice(0, at)] = decodeURIComponent(pair.slice(at + 1));
+      });
+    } catch (e) {
+      return null;
+    }
+    if (params.page === 'new' && params.loc) return { page: 'new', loc: params.loc };
+    if ((params.page === 'pair-pc' || params.page === 'pair-sap') && params.code) return { page: params.page, code: params.code };
+    return null;
   }
 
   // ใครใช้ป้าย QR ได้ (Config QR_REPORT): ADMIN = ลองเฉพาะแอดมิน (ค่าเริ่มต้น) · ALL = ทุกคนที่แจ้งงานได้ · OFF = ปิด
@@ -1524,6 +1543,7 @@ var Core = (function () {
     equipmentAt: equipmentAt,
     equipmentLabel: equipmentLabel,
     qrLocation: qrLocation,
+    readQr: readQr,
     qrReportAllowed: qrReportAllowed,
     sapDraft: sapDraft,
     SAP_TASK_GROUPS: SAP_TASK_GROUPS,

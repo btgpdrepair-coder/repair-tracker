@@ -1600,16 +1600,20 @@
     });
   }
 
-  // ใบงาน 27: "งานนี้กระทบอะไร" บังคับเลือก · 3 ด้านเลือกได้หลายข้อ · "ไม่กระทบ" เลือกเดี่ยว
+  // app-simplify 06: คำของผลกระทบในหน้าแจ้งงาน ภาษาหน้างาน · ค่าที่ส่งและป้ายในหน้าอื่นใช้ Core.IMPACT เดิม
+  // (NCP: เจ้าของยังไม่ได้ยืนยันความหมายที่โรงงานใช้)
+  var IMPACT_ASK = { SAFETY: 'อาจมีคนบาดเจ็บ', PRODUCTION: 'ผลิตไม่ได้ หรือผลิตช้าลง', NCP: 'สินค้าเสีย หรือไม่ได้มาตรฐาน', NONE: 'ไม่มีข้อไหนเลย (งานทั่วไป)' };
+
+  // ใบงาน 27: ผลกระทบบังคับเลือก · 3 ด้านเลือกได้หลายข้อ · "ไม่มีข้อไหนเลย" เลือกเดี่ยว
   // onChange (ไม่บังคับ) เรียกหลังผู้ใช้กดติ๊กเปลี่ยน
   function impactChips(form, draft, persist, onChange) {
-    var body = group(form, 'impacts', 'งานนี้กระทบอะไร *');
+    var body = group(form, 'impacts', 'งานนี้ทำให้เกิดอะไร * (เลือกได้หลายข้อ)');
     var row = el('div', 'chips');
     var codes = Object.keys(Core.IMPACT).concat([Core.IMPACT_NONE]);
     function render() {
       row.innerHTML = '';
       codes.forEach(function (code) {
-        var chip = el('button', 'chip', code === Core.IMPACT_NONE ? Core.IMPACT_NONE_LABEL : Core.IMPACT[code]);
+        var chip = el('button', 'chip', IMPACT_ASK[code] || Core.IMPACT[code]);
         chip.type = 'button';
         chip.setAttribute('aria-pressed', String(draft.impacts.indexOf(code) >= 0));
         chip.addEventListener('click', function () {
@@ -1628,6 +1632,7 @@
     }
     render();
     body.appendChild(row);
+    body.appendChild(el('small', 'muted', 'ไม่แน่ใจ เลือกข้อที่ใกล้ที่สุด หัวหน้ากะแก้ให้ได้'));
     body.appendChild(el('small', 'muted', 'ไลน์หยุดหรือมีคนเสี่ยงอันตราย โทรแจ้งก่อน แล้วค่อยแจ้งในระบบ'));
   }
 
@@ -2404,44 +2409,17 @@
       .catch(function () { showError('โหลดงานไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
   }
 
-  // values = { notiNo, sapShortText, sap } ค่าที่กรอกไว้ (กลับมาแก้จากหน้ายืนยันแล้วไม่หาย)
-  // values.sap (ใบงาน 31) = สิ่งที่หัวหน้ากะเปลี่ยนในข้อมูล SAP { location, equipmentId, leakType, notiType, checked, edited }
+  // values = { notiNo, sapShortText } ค่าที่กรอกไว้ (กลับมาแก้จากหน้ายืนยันแล้วไม่หาย)
   function showNotiForm(me, data, nav, notice, values, fields) {
     var job = data.job;
     var noti = data.noti;
-    if (!values) {
-      values = { notiNo: '', sapShortText: noti.sapDefault };
-      if (noti.sap) {
-        values.sap = { location: noti.sap.draft.location, equipmentId: noti.sap.input.job.EquipmentID, leakType: '', notiType: '', checked: {}, edited: false };
-        values.sapShortText = noti.sap.draft.shortText;
-      }
-    }
+    if (!values) values = { notiNo: '', sapShortText: noti.sapDefault };
     var main = screen('กรอกเลข Noti');
     backButton(main, nav);
     if (notice) main.appendChild(el('p', 'success', notice));
     // ปุ่มแก้เสร็จหน้างานและยกเลิกจากหน้านี้ ทำเสร็จแล้วไปงานถัดไปในคิว
     var self = { label: '‹ กรอกเลข Noti', queue: 'noti', go: function (n) { showNotiForm(me, data, nav, n, values); } };
     main.appendChild(jobSummary(me, data, self));
-    var sapInput = null;
-    var sapBox = null;
-    if (noti.sap) {
-      sapBox = el('div');
-      main.appendChild(sapBox);
-      var drawSap = function () {
-        sapBox.innerHTML = '';
-        sapBox.appendChild(sapCard(noti, values, function () {
-          // ระบบตั้งชื่องาน SAP ใหม่ตามรหัส จนกว่าหัวหน้ากะจะแก้ชื่อเอง
-          if (!values.sap.edited) {
-            values.sapShortText = sapDraftNow(noti, values.sap).shortText;
-            if (sapInput) sapInput.value = values.sapShortText;
-            if (sapInput) sapInput.dispatchEvent(new Event('count'));
-          }
-          drawSap();
-        }));
-      };
-      drawSap();
-    }
-
     var form = el('form', 'card');
     form.noValidate = true;
     var number = field(form, 'notiNo', 'เลข Noti (' + noti.digits + ' หลัก)', input('text', ''));
@@ -2452,25 +2430,15 @@
     limitNotiInput(number, noti.digits);
     number.addEventListener('input', function () { values.notiNo = number.value; });
     var sap = field(form, 'sapShortText', 'ชื่องาน SAP (เติมให้แล้ว แก้ได้)', input('text', ''));
-    sapInput = sap;
     sap.maxLength = noti.sapMax;
     sap.value = values.sapShortText;
     var counter = el('small', 'hint', '');
     var count = function () { counter.textContent = sap.value.length + '/' + noti.sapMax + ' ตัวอักษร'; };
     sap.addEventListener('input', function () {
       values.sapShortText = sap.value;
-      if (values.sap) values.sap.edited = true;
       count();
     });
-    sap.addEventListener('count', count);
     sap.parentNode.insertBefore(counter, sap.nextSibling);
-    if (noti.sap) {
-      var copySap = actionButton('small', 'คัดลอกชื่องาน', function () {
-        if (!sapReady(noti, values.sap)) return showSapLocked();
-        copyText(sap.value, copySap);
-      });
-      sap.parentNode.insertBefore(copySap, counter.nextSibling);
-    }
     count();
     var formError = el('p', 'error hidden');
     form.appendChild(formError);
@@ -2482,16 +2450,8 @@
       var result = Core.validateNoti(values, { NOTI_DIGITS: noti.digits, SAP_SHORTTEXT_MAX: noti.sapMax });
       showFieldErrors(form, result.fields);
       if (!result.ok) return;
-      // ใบงาน 31: จุดสีเหลืองต้องตรวจก่อนส่ง (ตรวจระดับ 2)
-      if (noti.sap && !sapReady(noti, values.sap)) return showSapLocked();
-      if (noti.sap) result.value.sap = sapDraftNow(noti, values.sap);
       showNotiConfirm(me, data, nav, result.value, values);
     });
-    function showSapLocked() {
-      formError.textContent = 'ตรวจจุดสีเหลืองในข้อมูล SAP ด้านบนก่อน (แตะ "ตรวจแล้ว" หรือเลือกให้ครบ)';
-      formError.classList.remove('hidden');
-      sapBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
     main.appendChild(form);
     if (fields) showFieldErrors(form, fields);
 
@@ -2501,180 +2461,8 @@
     if (others.childNodes.length) main.appendChild(others);
   }
 
-  // ---------- ข้อมูลสำหรับ SAP ในหน้ากรอกเลข Noti (ใบงาน 31) ----------
-
-  var sapCatalogCache = null;
-
-  // รายการตำแหน่งและเครื่องจักร โหลดครั้งแรกที่หัวหน้ากะกด "เปลี่ยน" แล้วจำไว้จนปิดแอป
-  function loadSapCatalog() {
-    if (sapCatalogCache) return Promise.resolve(sapCatalogCache);
-    return api('sapCatalog').then(function (res) {
-      if (!res.ok) throw new Error(res.error.message);
-      sapCatalogCache = readCatalog(res.data);
-      return sapCatalogCache;
-    });
-  }
-
-  // ร่างล่าสุดตามที่หัวหน้ากะเปลี่ยน (ตำแหน่ง เครื่อง ประเภทรั่ว)
-  function sapDraftNow(noti, state) {
-    var input = noti.sap.input;
-    return Core.sapDraft(input.job, Object.assign({}, input, {
-      locationCode: state.location, equipmentId: state.equipmentId, leakType: state.leakType, notiType: state.notiType,
-    }));
-  }
-
-  // ตรวจครบทุกจุดสีเหลืองแล้ว (งานรั่วต้องเลือกประเภทด้วย)
-  function sapReady(noti, state) {
-    var d = sapDraftNow(noti, state);
-    if (d.leak && !d.leakType) return false;
-    return d.unsure.every(function (k) { return state.checked[k]; });
-  }
-
-  // คัดลอกข้อความ (LINE บน Android บางรุ่นไม่มี clipboard API ใช้วิธีเลือกข้อความแทน)
-  function copyText(text, button) {
-    var label = button.textContent;
-    var done = function () {
-      button.textContent = 'คัดลอกแล้ว';
-      setTimeout(function () { button.textContent = label; }, 1500);
-    };
-    var fallback = function () {
-      var area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      try { if (document.execCommand('copy')) done(); } catch (e) { /* คัดลอกไม่ได้ ผู้ใช้เลือกข้อความเองได้ */ }
-      document.body.removeChild(area);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
-    else fallback();
-  }
-
-  // การ์ด "ข้อมูลสำหรับ SAP": ระบบเติมให้ แต่ละช่องมีปุ่มคัดลอก · จุดที่ไม่แน่ใจเป็นสีเหลือง ต้องแตะยืนยันก่อน
-  // onChange เรียกเมื่อหัวหน้ากะเปลี่ยนตำแหน่ง/เครื่อง/ประเภทรั่ว/ยืนยัน (วาดการ์ดใหม่และตั้งชื่องานใหม่)
-  function sapCard(noti, values, onChange) {
-    var state = values.sap;
-    var d = sapDraftNow(noti, state);
-    var ready = sapReady(noti, state);
-    var card = el('section', 'card sap-card');
-    card.appendChild(el('h2', '', 'ข้อมูลสำหรับ SAP'));
-    card.appendChild(el('p', 'muted', 'ระบบเติมให้ ตรวจแล้วกดคัดลอกไปวางในหน้า IW21 ทีละช่อง'));
-
-    if (d.unsure.length) {
-      var warn = el('div', 'sap-unsure');
-      warn.appendChild(el('strong', '', 'ระบบไม่แน่ใจ ตรวจก่อนคัดลอก'));
-      d.unsure.forEach(function (k) {
-        var line = el('div', 'sap-unsure-row');
-        line.appendChild(el('span', '', Core.SAP_UNSURE[k]));
-        var ok = state.checked[k];
-        var tick = actionButton('small', ok ? '✓ ตรวจแล้ว' : 'ตรวจแล้ว', function () {
-          state.checked[k] = !state.checked[k];
-          onChange();
-        });
-        tick.setAttribute('aria-pressed', String(Boolean(ok)));
-        line.appendChild(tick);
-        warn.appendChild(line);
-        if (k === 'LEAK') {
-          var leakChips = el('div', 'chips');
-          Object.keys(Core.LEAK_TYPES).forEach(function (code) {
-            var chip = el('button', 'chip', 'รั่ว' + Core.LEAK_TYPES[code] + ' ' + code);
-            chip.type = 'button';
-            chip.setAttribute('aria-pressed', String(state.leakType === code));
-            chip.addEventListener('click', function () { state.leakType = code; onChange(); });
-            leakChips.appendChild(chip);
-          });
-          warn.appendChild(leakChips);
-        }
-      });
-      card.appendChild(warn);
-    }
-
-    var cat = sapCatalogCache;
-    var locName = cat ? (d.location ? locationName(cat, d.location) : '') : (d.location === noti.sap.draft.location ? noti.sap.locationName : '');
-    var machine = cat && d.equipmentId ? cat.equipment.filter(function (e) { return e.id === d.equipmentId; })[0] : null;
-    var eqName = machine ? machine.name : (d.equipmentId === noti.sap.draft.equipmentId ? noti.sap.equipmentName : '');
-    var eqText = state.equipmentId === Core.NOT_MACHINE ? '- (ไม่ใช่เครื่อง)' : d.equipmentId ? d.equipmentId + ' ' + eqName : '- (ไม่ระบุ)';
-
-    sapRow('รหัส', d.code, null, false, 'mono');
-    sapRow('Notification type', d.notiType, d.notiType, !ready);
-    // งานเครื่องจักร: เริ่มที่ AR เปลี่ยนเป็น BM ได้ (ระบบเก็บประเภทที่เลือกพร้อมชื่อคนเปิด Noti)
-    if (d.notiTypeChoices.length) {
-      var types = el('div', 'chips');
-      d.notiTypeChoices.forEach(function (type) {
-        var chip = el('button', 'chip', type);
-        chip.type = 'button';
-        chip.setAttribute('aria-pressed', String(d.notiType === type));
-        chip.addEventListener('click', function () { state.notiType = type; onChange(); });
-        types.appendChild(chip);
-      });
-      card.appendChild(types);
-    }
-    sapRow('Functional loc.', d.location ? d.location + '\n' + locName : '- (ยังไม่เลือก)', d.location, false, '', 'loc');
-    sapRow('Equipment', eqText, d.equipmentId, false, '', 'eq');
-    // sap-helper 11: Priority และ Required End จากระดับหลังประเมิน
-    var input = noti.sap.input;
-    var levelText = input.level ? Core.LEVEL[input.level] : input.impacts.length ? 'ยังไม่ประเมิน' : 'ไม่กระทบ';
-    sapRow('Priority', d.priority + ' (' + levelText + ')', d.priority, false);
-    if (d.requiredEnd) {
-      sapRow('Required End', d.requiredEnd + (d.requiredEndFrom === 'DEADLINE' ? ' (กำหนดแก้ในแอป)' : ' (วันนี้ + ' + d.requiredEndDays + ' วัน)'), d.requiredEnd, false);
-    }
-    sapRow('Requester E-Mail', d.requesterEmail || '- (ไม่มีอีเมล กรอกใน SAP เอง)', d.requesterEmail, false);
-    sapRow('Description', d.description, d.description, false);
-    card.appendChild(el('small', 'muted', 'ชื่องาน (Short text) อยู่ในช่องด้านล่าง · Reported By และ Coding กรอกใน SAP เอง'));
-    return card;
-
-    function sapRow(name, value, copy, locked, cls, change) {
-      var line = el('div', 'sap-row');
-      var info = el('div', 'sap-info');
-      info.appendChild(el('small', 'muted', name));
-      info.appendChild(el('span', 'sap-value ' + (cls || ''), value));
-      line.appendChild(info);
-      var tools = el('div', 'sap-tools');
-      if (change) tools.appendChild(actionButton('small', 'เปลี่ยน', function () { openChange(change, line); }));
-      if (copy) {
-        var button = actionButton('small', 'คัดลอก', function () {
-          if (locked) return;
-          copyText(copy, button);
-        });
-        button.disabled = Boolean(locked);
-        tools.appendChild(button);
-      }
-      line.appendChild(tools);
-      card.appendChild(line);
-    }
-
-    // เปลี่ยนตำแหน่งหรือเครื่อง: เปิดตัวเลือกใต้แถวนั้น กด "เสร็จ" แล้ววาดการ์ดใหม่
-    function openChange(kind, line) {
-      var box = el('div', 'sap-change');
-      box.appendChild(el('p', 'muted', 'กำลังโหลดรายการ…'));
-      line.parentNode.insertBefore(box, line.nextSibling);
-      loadSapCatalog().then(function (catalog) {
-        box.innerHTML = '';
-        var temp = { areaCode: state.location, browse: Core.locationParentIn(catalog.locations, state.location), equipmentId: state.equipmentId, asset: '' };
-        if (kind === 'loc') {
-          locationPicker(box, catalog, temp, { onChange: function () { state.location = temp.areaCode; } });
-        } else {
-          equipmentPicker(box, catalog, temp, {
-            onChange: function () {
-              state.equipmentId = temp.equipmentId;
-              // เลือกเครื่องที่อยู่ตำแหน่งอื่น ตำแหน่งย้ายตามเครื่อง
-              var picked = catalog.equipment.filter(function (e) { return e.id === temp.equipmentId; })[0];
-              if (picked && picked.location.indexOf(state.location) !== 0) state.location = picked.location;
-            },
-          });
-        }
-        box.appendChild(actionButton('primary', 'เสร็จ', onChange));
-      }).catch(function () {
-        box.innerHTML = '';
-        box.appendChild(el('p', 'error', 'โหลดรายการไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'));
-      });
-    }
-  }
-
   // หน้ายืนยันเลข Noti ตัวใหญ่ แบ่งทีละ 4 หลัก ให้เทียบกับหน้าจอ SAP ก่อนบันทึก
-  // formValues = ค่าในหน้ากรอก (กดกลับไปแก้แล้วไม่หาย) · values.sap = ข้อมูล SAP ที่ใช้ (ใบงาน 31)
+  // formValues = ค่าในหน้ากรอก (กดกลับไปแก้แล้วไม่หาย)
   function showNotiConfirm(me, data, nav, values, formValues) {
     var job = data.job;
     var main = screen('ยืนยันเลข Noti');
@@ -2689,14 +2477,7 @@
       save.disabled = true;
       save.textContent = 'กำลังบันทึก…';
       error.classList.add('hidden');
-      var payload = { jobId: job.jobId, notiNo: values.notiNo, sapShortText: values.sapShortText };
-      if (values.sap) {
-        payload.sapFuncLoc = values.sap.location;
-        payload.sapEquipment = values.sap.equipmentId;
-        payload.sapNotiType = values.sap.notiType;
-        payload.sapPriority = values.sap.priority;
-      }
-      api('addNoti', payload)
+      api('addNoti', { jobId: job.jobId, notiNo: values.notiNo, sapShortText: values.sapShortText })
         .then(function (res) {
           if (res.ok) return goToNextNoti(me, 'บันทึก Noti ' + Core.formatNoti(values.notiNo) + ' ของ ' + job.jobId + ' แล้ว');
           if (res.error.details && res.error.details.fields) return showNotiForm(me, data, nav, null, formValues, res.error.details.fields);
@@ -3487,6 +3268,7 @@
     top.appendChild(el('h1', '', 'งานที่ต้องทำ' + scope));
     top.appendChild(actionButton('small', 'โหลดใหม่', function () { showTodo(me); }));
     head.appendChild(top);
+    quotaLines(data.quota, head);
     main.appendChild(head);
     if (notice) main.appendChild(el('p', 'success', notice));
     if (warning) main.appendChild(el('p', 'warning', '⚠️ ' + warning));
@@ -3542,6 +3324,17 @@
   }
 
   // ---------- งานที่ต้องทำของแอดมิน (app-simplify 04 · สเปกข้อ 13) ----------
+
+  // app-simplify 10 (สเปกข้อ 49): ยอดข้อความฟรีหลังรอบเช้าล่าสุด และเช้าที่มีการ์ดไม่ได้ส่ง · โรลอื่นไม่มี quota
+  function quotaLines(quota, box) {
+    if (!quota) return;
+    if (quota.at) {
+      box.appendChild(el('p', 'muted', quota.limit
+        ? 'ข้อความฟรีเดือนนี้ใช้ไป ' + quota.used + ' จาก ' + quota.limit
+        : 'บัญชี LINE ไม่ใช่แผนฟรี ระบบหยุดส่งการ์ดตอนเช้า'));
+    }
+    if (quota.missed) box.appendChild(el('p', 'warning', '⚠️ เช้า ' + quota.missed.at.slice(0, 10) + ' มีการ์ดไม่ได้ส่ง ' + quota.missed.count + ' ใบ'));
+  }
 
   // คนรออนุมัติ: อนุมัติด้วยโรลที่ขอ (approveUsers เดิม) · ปฏิเสธหรือแก้แผนกไปหน้าจัดการผู้ใช้
   function pendingUserRows(me, group, card) {
@@ -4290,6 +4083,7 @@
       // บอกทางไปต่อ คนที่สแกนป้าย QR หน้างานจะได้ไม่คิดว่าป้ายเสีย
       return showError('ช่าง Planner หัวหน้าแผนก และ ผอ. แจ้งงานในระบบไม่ได้ ให้บอกพนักงานหรือหัวหน้ากะในโซนนี้แจ้งแทน');
     }
+    if (page === 'scan') return showScan(me);
     if (page === 'my') return showMyJobs(me);
     if (page === 'job') return showJob(me, params.get('id'));
     // app-simplify 02: ลิงก์คิวเก่า (เมนูและการ์ดเก่า) ของโรลที่มีหน้างานที่ต้องทำ พาไปหน้านั้น (ช่าง: คิวรอซ่อม · ใบ 04)
@@ -4324,6 +4118,48 @@
   }
 
   // ลายเซ็นผู้ทำและเลขรุ่น ตัวเล็กสีจางล่างสุดทุกหน้า (docs/design/UI.md)
+  // ---------- สแกนป้าย (app-simplify 08) ----------
+  // เปิดหน้าสแกนของ LINE (liff.scanCodeV2 · ต้องเปิด Scan QR ในแท็บ LIFF ของ LINE Developers และขนาดหน้าต่าง Full · iOS 14.3 ขึ้นไป)
+  // สแกนได้ = ไปหน้าที่ QR บอก · สแกนไม่ได้หรือยกเลิก = บอกให้ใช้กล้องมือถือ
+
+  function showScan(me) {
+    loading('สแกนป้าย');
+    if (typeof liff.scanCodeV2 !== 'function') return scanFallback(me, 'มือถือเครื่องนี้สแกนในแอปไม่ได้', true);
+    var opened;
+    try {
+      opened = liff.scanCodeV2();
+    } catch (e) {
+      return scanFallback(me, 'เปิดหน้าสแกนไม่ได้');
+    }
+    opened.then(function (res) {
+      var value = res && res.value;
+      if (!value) return scanFallback(me, 'ยังไม่ได้สแกน');
+      var target = Core.readQr(value, CONFIG.LIFF_ID);
+      if (!target) return scanFallback(me, 'QR นี้ไม่ใช่ป้ายของระบบแจ้งซ่อม');
+      goTo(me, target);
+    }).catch(function () { scanFallback(me, 'เปิดหน้าสแกนไม่ได้'); });
+  }
+
+  // noRetry = เครื่องสแกนไม่ได้เลย ไม่มีปุ่มสแกนอีกครั้ง
+  function scanFallback(me, message, noRetry) {
+    var main = screen('สแกนป้าย');
+    var card = el('section', 'card');
+    card.appendChild(el('h1', '', 'สแกนป้าย'));
+    card.appendChild(el('p', 'warning', message));
+    card.appendChild(el('p', '', 'ใช้กล้องมือถือส่องป้ายแทนได้ แล้วแตะลิงก์ที่ขึ้นมา'));
+    if (!noRetry) card.appendChild(actionButton('primary', 'สแกนอีกครั้ง', function () { showScan(me); }));
+    main.appendChild(card);
+  }
+
+  // ไปหน้าที่ QR บอก: เปลี่ยนที่อยู่หน้าแล้วเลือกหน้าใหม่ (สิทธิ์ตามโรลตรวจใน route เหมือนเปิดจากลิงก์)
+  function goTo(me, target) {
+    var params = new URLSearchParams(window.location.search);
+    ['page', 'loc', 'code'].forEach(function (k) { params.delete(k); });
+    Object.keys(target).forEach(function (k) { params.set(k, target[k]); });
+    window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+    route(me);
+  }
+
   // เลขรุ่นใช้ถามผู้ใช้ว่ามือถือเปิดแอปรุ่นล่าสุดหรือยัง (ความผิดพลาดข้อ 7)
   function showSignature() {
     var footer = document.getElementById('signature');

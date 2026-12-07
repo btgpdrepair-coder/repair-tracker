@@ -2008,7 +2008,7 @@
     return card;
   }
 
-  // ฟอร์มบันทึกการตาม: เหตุผล (ปุ่มเลือก "อื่น ๆ" ต้องพิมพ์) + หมายเหตุ + วันนัด (ปุ่มลัด หรือเลือกวัน ไม่เกิน 30 วัน)
+  // ฟอร์มบันทึกการตาม: เหตุผล (ปุ่มเลือก "อื่น ๆ" ต้องพิมพ์) + หมายเหตุ + วันนัด (ปุ่มลัด หรือเลือกวัน ไกลสุดตามความด่วนของงาน)
   function showFollowUp(me, data, nav) {
     var job = data.job;
     var opts = data.followUpForm;
@@ -2048,9 +2048,12 @@
     var date = input('date', '');
     date.min = opts.minDate;
     date.max = opts.maxDate;
+    // นัดได้ไกลสุดกี่วันตามความด่วน (backend ส่งช่วงวันมา: ด่วนมาก 1 · ด่วน 3 · ปกติและยังไม่ประเมิน 7 · ไม่เร่งด่วน 30)
+    // ปุ่มลัดที่เลยวันไกลสุดไม่แสดง (เดิมกดแล้วไม่ผ่านเสมอ)
+    var maxDays = Math.round((Date.parse(opts.maxDate) - Date.parse(opts.minDate)) / 86400000) + 1;
     var shortcuts = [['พรุ่งนี้', 0], ['อีก 3 วัน', 2], ['อีก 7 วัน', 6]].map(function (s) {
       return { text: s[0], date: Core.addDays(opts.minDate, s[1]) };
-    });
+    }).filter(function (s) { return s.date <= opts.maxDate; });
     var bar = el('div', 'chips');
     function mark() {
       Array.prototype.forEach.call(bar.childNodes, function (chip, i) {
@@ -2064,7 +2067,7 @@
       bar.appendChild(chip);
     });
     dateBody.appendChild(bar);
-    dateBody.appendChild(el('small', 'muted', 'หรือเลือกวัน (ไกลสุด 30 วัน ถ้ารอนานกว่านั้น บันทึกใหม่เมื่อถึงวันนัด)'));
+    dateBody.appendChild(el('small', 'muted', 'หรือเลือกวัน (งานนี้นัดได้ไกลสุด ' + maxDays + ' วันตามความด่วน ถ้ารอนานกว่านั้น บันทึกใหม่เมื่อถึงวันนัด)'));
     dateBody.appendChild(date);
     date.addEventListener('change', mark);
     date.addEventListener('input', mark);
@@ -2082,7 +2085,9 @@
       if (!payload.reason) fields.reason = 'กรุณาเลือกเหตุผลที่ช้า';
       if (payload.reason === Core.OTHER && !payload.note) fields.note = 'กรุณาบอกว่ารออะไร';
       if (!payload.nextDate) fields.nextDate = 'กรุณาเลือกวันนัดตาม';
-      else if (payload.nextDate < opts.minDate || payload.nextDate > opts.maxDate) fields.nextDate = 'เลือกวันพรุ่งนี้ถึงอีก 30 วัน';
+      else if (payload.nextDate < opts.minDate || payload.nextDate > opts.maxDate) {
+        fields.nextDate = maxDays > 1 ? 'เลือกวันพรุ่งนี้ถึงอีก ' + maxDays + ' วัน' : 'งานนี้นัดได้แค่พรุ่งนี้';
+      }
       showFieldErrors(form, fields);
       if (Object.keys(fields).length) return;
       submit.disabled = true;
@@ -3972,22 +3977,70 @@
   }
 
   // รูปจาก Drive ผ่าน API (รูปไม่มีลิงก์สาธารณะ) จำไว้ในหน้า เปิดซ้ำไม่โหลดใหม่
+  // ขอพร้อมกันไม่เกิน PHOTO_PARALLEL รูป: Apps Script รับคำขอพร้อมกันได้ 30 คำขอต่อบัญชี และทุกคนใช้บัญชีโปรเจกต์บัญชีเดียว
+  // (เดิมรายการ 20 งานยิงขอรูปพร้อมกัน 20–40 คำขอ) · รูปเรียงตามหน้าจอ บนสุดได้ก่อน
+  // รูปที่ยังไม่เริ่มโหลดแล้วช่องรูปหลุดจากหน้าไปแล้ว (ผู้ใช้เปลี่ยนหน้า) ข้ามไป รูปของหน้าใหม่ไม่ต้องรอ · กลับมาหน้าเดิมขอใหม่ได้
+  var PHOTO_PARALLEL = 3;
   var photoCache = {};
-  function loadPhoto(jobId, fileId) {
-    if (!photoCache[fileId]) {
-      photoCache[fileId] = api('jobPhoto', { jobId: jobId, fileId: fileId }).then(function (res) {
-        if (!res.ok) throw new Error(res.error.message);
-        return res.data.photo;
+  var photoQueue = [];
+  var photoActive = 0;
+
+  // cell = ช่องที่รอรูปนี้ ใช้ดูว่ายังอยู่ในหน้าไหม (หลายช่องรอรูปเดียวกันได้)
+  function loadPhoto(jobId, fileId, cell) {
+    var entry = photoCache[fileId];
+    if (!entry) {
+      entry = { jobId: jobId, fileId: fileId, cells: [], queued: true };
+      entry.promise = new Promise(function (resolve, reject) {
+        entry.resolve = resolve;
+        entry.reject = reject;
       });
-      photoCache[fileId].catch(function () { delete photoCache[fileId]; });
+      photoCache[fileId] = entry;
+      photoQueue.push(entry);
+      // เริ่มหลังหน้าวาดเสร็จ (ช่องรูปถูกใส่ในหน้าแล้ว จึงรู้ว่าช่องไหนหลุดจากหน้า)
+      setTimeout(pumpPhotos, 0);
     }
-    return photoCache[fileId];
+    // จำช่องเฉพาะตอนรอคิว (เริ่มโหลดแล้วไม่ต้องดูอีก และไม่เก็บช่องของหน้าเก่าไว้ในหน่วยความจำ)
+    if (cell && entry.queued) entry.cells.push(cell);
+    return entry.promise;
+  }
+
+  function pumpPhotos() {
+    while (photoActive < PHOTO_PARALLEL && photoQueue.length) {
+      var entry = photoQueue.shift();
+      var shown = !entry.cells.length || entry.cells.some(function (c) { return c.isConnected !== false; });
+      entry.queued = false;
+      entry.cells = [];
+      if (!shown) {
+        delete photoCache[entry.fileId];
+        entry.reject(new Error('ไม่อยู่ในหน้าแล้ว'));
+        continue;
+      }
+      photoActive++;
+      fetchPhoto(entry);
+    }
+  }
+
+  function fetchPhoto(entry) {
+    api('jobPhoto', { jobId: entry.jobId, fileId: entry.fileId })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.error.message);
+        entry.resolve(res.data.photo);
+      })
+      .catch(function (err) {
+        // โหลดไม่สำเร็จไม่จำไว้ เปิดหน้าใหม่แล้วลองอีกครั้งได้
+        delete photoCache[entry.fileId];
+        entry.reject(err);
+      })
+      .then(function () {
+        photoActive--;
+        pumpPhotos();
+      });
   }
 
   // รูปย่อในรายการ (โหลดทีหลัง) zoom = แตะดูเต็มจอได้
   function thumbImage(jobId, fileId, zoom) {
     var cell = el('div', 'thumb loading');
-    loadPhoto(jobId, fileId)
+    loadPhoto(jobId, fileId, cell)
       .then(function (src) {
         cell.classList.remove('loading');
         var img = el('img');
@@ -4010,7 +4063,7 @@
       cell.type = 'button';
       cell.setAttribute('aria-label', title + ' รูปที่ ' + (i + 1));
       grid.appendChild(cell);
-      loadPhoto(jobId, fileId)
+      loadPhoto(jobId, fileId, cell)
         .then(function (src) {
           cell.classList.remove('loading');
           var img = el('img');

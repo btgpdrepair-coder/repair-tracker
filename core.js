@@ -947,7 +947,8 @@ var Core = (function () {
     } catch (e) {
       return null;
     }
-    if (params.page === 'new' && params.loc) return { page: 'new', loc: params.loc };
+    // sap-helper 24: ป้ายทดลอง (guest=1) สแกนในแอปก็ยังเป็นแขก
+    if (params.page === 'new' && params.loc) return params.guest === '1' ? { page: 'new', loc: params.loc, guest: '1' } : { page: 'new', loc: params.loc };
     if ((params.page === 'pair-pc' || params.page === 'pair-sap') && params.code) return { page: params.page, code: params.code };
     return null;
   }
@@ -1199,6 +1200,48 @@ var Core = (function () {
     var out = { state: 'WAITING', request: request, leakType: LEAK_TYPES[leak] ? leak : '' };
     if (picked) out.state = sapLockInfo(logs, now, config).state === 'LOCKED' ? 'OPENING' : 'DONE';
     return out;
+  }
+
+  // สั่งซ้ำจากมือถือได้ไหม (เจ้าของ 9 ธ.ค. 2026): เฉพาะงานที่เคยสั่งจากมือถือ แล้วรอบล่าสุดจบแบบรู้แน่ว่ายังไม่มี Noti
+  // (ออกโดยไม่ Save หรือ error ที่ไม่ใช่ "อาจบันทึกแล้ว") · อาจบันทึกแล้ว = ต้องตรวจใน SAP แล้วเปิดจากคิวที่คอม กัน Noti ซ้ำ
+  // คืน { ok, why } · why = เหตุผลที่สั่งซ้ำไม่ได้
+  function sapPhoneResend(job, logs, user, now, config) {
+    if (!sapPhoneUser(user, config)) return { ok: false, why: 'สั่งซ้ำจากมือถือได้เฉพาะแอดมิน ตอนเปิดใช้แจ้งซ่อม SAP จากมือถือ' };
+    if (!job || job.Status !== JOB_STATUS.PENDING_NOTI || text(job.NotiNo)) return { ok: false, why: 'งานนี้ไม่ได้รอเปิด Noti แล้ว โหลดหน้าใหม่' };
+    var request = sapPhoneRequest(logs, now, config);
+    if (request.state === 'NONE') return { ok: false, why: 'งานนี้ไม่เคยสั่งจากมือถือ เปิดจากคิวที่คอมแทน' };
+    if (request.state !== 'DONE') return { ok: false, why: 'สั่งไปแล้ว รอคอมรับงานหรือกำลังเปิดอยู่' };
+    if (sapLockInfo(logs, now, config).state !== 'NONE') return { ok: false, why: 'ครั้งก่อนอาจบันทึก Noti ใน SAP ไปแล้ว ตรวจใน SAP ก่อน แล้วเปิดจากคิวที่คอม' };
+    return { ok: true, why: '', leakType: request.leakType };
+  }
+
+  // ---------- ป้าย QR ทดลองของแขก (sap-helper 24 · เจ้าของ 9 ธ.ค. 2026) ----------
+
+  // หมายเหตุแถว CREATE ของงานแขก (ระบบเขียนเอง แขกพิมพ์ไม่ได้) = เครื่องหมายที่ใช้ยกเลิกอัตโนมัติ
+  var GUEST_NOTE = 'แขก (ทดลอง)';
+  // หมายเหตุตอนยกเลิกงานแขก (เหตุผล "อื่น ๆ" ตามกติกางานทดสอบ 29 ต.ค. 2026)
+  var GUEST_CANCEL_NOTE = 'งานทดสอบ (แขก)';
+  var GUEST_PER_HOUR = 10;
+
+  // แอดมินที่แขกยืมชื่อ: Config GUEST_REPORT = อีเมลของแอดมินที่อนุมัติแล้ว (ไม่สนตัวพิมพ์) · ว่าง/ไม่ตรง/แจ้งซ่อม SAP จากมือถือปิด = null (ป้ายทดลองปิด)
+  function guestAdmin(users, config) {
+    var email = text((config || {}).GUEST_REPORT).toLowerCase();
+    if (!email || !sapPhoneOn(config)) return null;
+    return (users || []).filter(function (u) {
+      return u.Role === 'ADMIN' && u.Status === USER_STATUS.APPROVED && text(usableEmail(u.Email)).toLowerCase() === email;
+    })[0] || null;
+  }
+
+  // งานนี้เป็นงานแขกไหม (ดูจากแถว CREATE ที่ระบบเขียน)
+  function isGuestJob(logs) {
+    return (logs || []).some(function (l) { return l.Action === 'CREATE' && text(l.Note) === GUEST_NOTE; });
+  }
+
+  // ตำแหน่งของป้ายและตำแหน่งย่อย (รหัสขึ้นต้นด้วย "รหัสป้าย-") · ไม่เจอ = รายการว่าง
+  function guestPlace(loc, code) {
+    loc = text(loc);
+    code = text(code);
+    return Boolean(loc) && (code === loc || code.indexOf(loc + '-') === 0);
   }
 
   // ค่าที่ระบบกรอกให้แอดมินในโหมดนี้ (ไม่ใช่โหมดนี้ = {}): reportedBy (ตัวใหญ่ ≤ 12 ตัว) · coding { group, code }
@@ -1657,6 +1700,13 @@ var Core = (function () {
     sapPhoneOn: sapPhoneOn,
     sapPhoneUser: sapPhoneUser,
     sapPhoneRequest: sapPhoneRequest,
+    sapPhoneResend: sapPhoneResend,
+    GUEST_NOTE: GUEST_NOTE,
+    GUEST_CANCEL_NOTE: GUEST_CANCEL_NOTE,
+    GUEST_PER_HOUR: GUEST_PER_HOUR,
+    guestAdmin: guestAdmin,
+    isGuestJob: isGuestJob,
+    guestPlace: guestPlace,
     sapAutoFill: sapAutoFill,
     usableEmail: usableEmail,
     emailRequired: emailRequired,

@@ -106,6 +106,8 @@
   function prefetchPage() {
     var params = new URLSearchParams(window.location.search);
     var page = params.get('page') || '';
+    // sap-helper 24: ป้ายทดลองของแขก ใช้ guestOptions (แขกเรียก reportOptions ไม่ได้)
+    if (params.get('guest') === '1') return;
     var request = page === 'job' ? ['jobDetail', { jobId: params.get('id') }] : PAGE_DATA[page];
     if (!request) return;
     var pending = callApi(request[0], request[1]);
@@ -1332,11 +1334,14 @@
     }
   }
 
-  function showNewJob(me) {
-    loading('แจ้งงานใหม่');
-    api('reportOptions')
+  // guest (sap-helper 24) = แจ้งงานจากป้ายทดลอง: ตำแหน่งของป้ายเท่านั้น ส่งด้วย guestReport
+  function showNewJob(me, guest) {
+    loading(guest ? 'ทดลองแจ้งงาน' : 'แจ้งงานใหม่');
+    var loc = new URLSearchParams(window.location.search).get('loc') || '';
+    (guest ? api('guestOptions', { loc: loc }) : api('reportOptions'))
       .then(function (res) {
         if (!res.ok) return showError(res.error.message);
+        res.data.guest = Boolean(guest);
         // ใบงาน 31: มีตำแหน่ง SAP แล้ว เลือกตำแหน่งและเครื่องแทนพื้นที่ 6 แห่งเดิม (ยังไม่วางข้อมูล = แบบเดิม)
         res.data.sap = readCatalog(res.data.catalog);
         if (res.data.sap) {
@@ -1366,7 +1371,8 @@
     var whatStep = sapMode ? 3 : 2;
     var stepFields = sapMode ? SAP_STEP_FIELDS : STEP_FIELDS;
     draft.step = step;
-    var main = screen('แจ้งงานใหม่');
+    var main = screen(options.guest ? 'ทดลองแจ้งงาน' : 'แจ้งงานใหม่');
+    if (options.guest) main.appendChild(el('p', 'notice', 'โหมดทดลอง: ลองแจ้งงานได้ทุกขั้น รูปไม่ถูกเก็บ และไม่เปิดงานซ่อมจริง'));
     var rerender = function () { showReportStep(me, options, draft, step); };
     var persist = function () {};
 
@@ -1531,7 +1537,7 @@
       }
       // sap-helper 22: แอดมิน + สวิตช์เปิด = ปุ่ม "แจ้งซ่อม SAP" (คอมกรอก IW21 ให้ คนกด Save ที่คอม) · งานรั่วเลือกชนิดก่อน
       if (options.sapPhone && draft.symptomCode === 'LEAK') {
-        var leakBody = group(form, 'leakType', 'รั่วอะไร (ใช้ตอนกด "แจ้งซ่อม SAP")');
+        var leakBody = group(form, 'leakType', options.guest ? 'รั่วอะไร *' : 'รั่วอะไร (ใช้ตอนกด "แจ้งซ่อม SAP")');
         var leakRow = el('div', 'chips');
         options.sapPhone.leakTypes.forEach(function (t) {
           var chip = el('button', 'chip', t.label);
@@ -1542,7 +1548,9 @@
         });
         leakBody.appendChild(leakRow);
       }
-      if (options.sapPhone) {
+      if (options.guest) {
+        form.appendChild(el('p', 'muted', 'กดส่งแล้ว คอมของแอดมินจะเปิดหน้า SAP และกรอกให้ดู (ไม่บันทึกจริง)'));
+      } else if (options.sapPhone) {
         form.appendChild(el('p', 'muted', '"แจ้งซ่อม SAP" = คอมที่ล็อกอิน SAP ด้วย User ของคุณกรอก Noti ให้ แล้วคุณกด Enter และ Save ที่คอมเอง'));
       }
     }
@@ -1556,9 +1564,9 @@
       back.addEventListener('click', function () { showReportStep(me, options, draft, step - 1); });
       nav.appendChild(back);
     }
-    var next = el('button', 'primary', step < 4 ? 'ถัดไป' : 'ส่งงาน');
+    var next = el('button', 'primary', step < 4 ? 'ถัดไป' : options.guest ? 'ส่ง (ทดลอง)' : 'ส่งงาน');
     next.type = 'submit';
-    if (step === 4 && options.sapPhone) {
+    if (step === 4 && options.sapPhone && !options.guest) {
       var toSap = el('button', '', 'แจ้งซ่อม SAP');
       toSap.type = 'button';
       toSap.addEventListener('click', function () {
@@ -1591,6 +1599,11 @@
       }
       // ขั้นสุดท้ายตรวจทุกข้อ ถ้าขั้นก่อนหน้ายังขาด พากลับไปขั้นนั้น
       if (!result.ok && goToFirstError(result.fields)) return;
+      // แขก: งานรั่วต้องเลือกชนิด (คอมใช้ตั้งชื่องาน SAP)
+      if (options.guest && draft.symptomCode === 'LEAK' && !draft.leakType) {
+        showFieldErrors(form, { leakType: 'เลือกว่ารั่วอะไรก่อน' });
+        return;
+      }
       sendJob(me, options, draft, next, formError);
     });
 
@@ -1721,8 +1734,11 @@
     button.disabled = true;
     button.textContent = 'กำลังส่ง…';
     formError.classList.add('hidden');
-    api('createJob', {
-      photos: draft.photos,
+    // sap-helper 24: แขกไม่ส่งรูป ไม่มีเลข Noti · ส่งรหัสป้ายให้หลังบ้านตรวจตำแหน่ง
+    var guest = Boolean(options.guest);
+    api(guest ? 'guestReport' : 'createJob', {
+      loc: guest ? new URLSearchParams(window.location.search).get('loc') || '' : undefined,
+      photos: guest ? undefined : draft.photos,
       asset: draft.asset,
       symptomCode: draft.symptomCode,
       symptomOther: draft.symptomOther,
@@ -1739,9 +1755,10 @@
       notiNo: options.noti ? (notiBlocked(options, draft) ? '' : draft.notiNo) : undefined,
       sapShortText: options.noti ? (notiBlocked(options, draft) ? '' : draft.sapShortText) : undefined,
       sendToSap: toSap ? true : undefined,
-      leakType: toSap && draft.symptomCode === 'LEAK' ? draft.leakType : undefined,
+      leakType: (toSap || guest) && draft.symptomCode === 'LEAK' ? draft.leakType : undefined,
     })
       .then(function (res) {
+        if (res.ok && guest) return showGuestSent(me, res.data);
         if (res.ok) {
           clearDraft(me);
           sendConfirmMessage(res.data.jobId);
@@ -1794,6 +1811,20 @@
     var again = el('button', '', 'แจ้งงานอีกงาน');
     again.addEventListener('click', function () { showNewJob(me); });
     card.appendChild(close);
+    card.appendChild(again);
+    main.appendChild(card);
+  }
+
+  // sap-helper 24: หน้าส่งแล้วของแขก (สั้น ๆ หน้าเดียว ไม่มีลิงก์ไปหน้าอื่นของระบบ)
+  function showGuestSent(me, job) {
+    var main = screen('ส่งแล้ว (ทดลอง)');
+    var card = el('section', 'card done');
+    card.appendChild(el('div', 'done-mark', '✓'));
+    card.appendChild(el('p', 'muted', 'เลขงานทดลอง'));
+    card.appendChild(el('p', 'job-id', job.jobId));
+    card.appendChild(el('p', 'notice', 'ส่งให้คอมของแอดมินแล้ว คอมจะเปิดหน้า SAP และกรอกให้ดูภายในประมาณ 1 นาที (ไม่บันทึกจริง)'));
+    var again = el('button', 'primary', 'ลองแจ้งอีกงาน');
+    again.addEventListener('click', function () { showNewJob(me, true); });
     card.appendChild(again);
     main.appendChild(card);
   }
@@ -2154,6 +2185,36 @@
     main.appendChild(form);
   }
 
+  // ปุ่ม "แจ้งซ่อม SAP อีกครั้ง" ของแอดมิน: คอมที่ล็อกอิน SAP ด้วย User ของคุณรับไปกรอก IW21 อีกรอบ
+  function resendSapButton(me, job, nav) {
+    var box = el('div', '');
+    var button = el('button', 'primary wide', 'แจ้งซ่อม SAP อีกครั้ง');
+    button.type = 'button';
+    var error = el('p', 'error hidden');
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      button.textContent = 'กำลังส่ง…';
+      error.classList.add('hidden');
+      api('resendSap', { jobId: job.jobId })
+        .then(function (res) {
+          if (res.ok) return showJob(me, job.jobId, nav, 'ส่งให้คอมเปิด Noti อีกครั้งแล้ว');
+          error.textContent = res.error.message;
+          error.classList.remove('hidden');
+          button.disabled = false;
+          button.textContent = 'แจ้งซ่อม SAP อีกครั้ง';
+        })
+        .catch(function () {
+          error.textContent = 'ส่งไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วกดอีกครั้ง';
+          error.classList.remove('hidden');
+          button.disabled = false;
+          button.textContent = 'แจ้งซ่อม SAP อีกครั้ง';
+        });
+    });
+    box.appendChild(button);
+    box.appendChild(error);
+    return box;
+  }
+
   function renderJob(me, data, nav, notice) {
     var job = data.job;
     var main = screen('รายละเอียดงาน');
@@ -2177,6 +2238,8 @@
     if (job.notiNo) card.appendChild(row('เลข Noti', el('span', 'mono', Core.formatNoti(job.notiNo))));
     // sap-helper 22: คำสั่ง "แจ้งซ่อม SAP" จากมือถือ รอคอมรับ · คอมกรอกแล้วรอคนกด Save
     if (data.sapPhone) card.appendChild(el('p', 'notice', data.sapPhone.message));
+    // สั่งซ้ำ (เจ้าของ 9 ธ.ค. 2026): ครั้งก่อนออกจาก SAP โดยไม่ Save
+    if (data.sapPhone && data.sapPhone.state === 'RESEND') card.appendChild(resendSapButton(me, job, nav));
     if (job.sapShortText) card.appendChild(row('ชื่องาน SAP', el('span', '', job.sapShortText)));
     if (job.cancelReason) card.appendChild(row('เหตุผลที่ยกเลิก', el('span', '', job.cancelReason)));
     if (job.closedWithoutNoti) card.appendChild(row('ปิดงาน', el('span', '', 'แก้เสร็จหน้างาน ไม่เปิด Noti')));
@@ -4146,6 +4209,8 @@
   function route(me) {
     var params = new URLSearchParams(window.location.search);
     var page = params.get('page') || '';
+    // sap-helper 24: ป้าย QR ทดลอง = แจ้งงานแบบแขกทันที ไม่ถามลงทะเบียน (ใครสแกนก็เป็นแขก)
+    if (params.get('guest') === '1') return showNewJob(me, true);
     if (me.status === 'NOT_REGISTERED' || me.status === 'REJECTED') {
       return api('listDepartments')
         .then(function (res) {
@@ -4251,7 +4316,7 @@
   // ไปหน้าที่ QR บอก: เปลี่ยนที่อยู่หน้าแล้วเลือกหน้าใหม่ (สิทธิ์ตามโรลตรวจใน route เหมือนเปิดจากลิงก์)
   function goTo(me, target) {
     var params = new URLSearchParams(window.location.search);
-    ['page', 'loc', 'code'].forEach(function (k) { params.delete(k); });
+    ['page', 'loc', 'code', 'guest'].forEach(function (k) { params.delete(k); });
     Object.keys(target).forEach(function (k) { params.set(k, target[k]); });
     window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
     route(me);

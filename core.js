@@ -1085,6 +1085,11 @@ var Core = (function () {
     BREAKDOWN: 'Breakdown',
     REQUESTER_EMAIL: 'Requester E-mail',
     DESCRIPTION: 'Description',
+    // sap-helper 22: แอดมินที่เปิดโหมดแจ้งซ่อม SAP จากมือถือ ระบบกรอกให้ (คนอื่นยังกรอกเอง)
+    REPORTED_BY: 'Reported By',
+    CODING_GROUP: 'Coding group',
+    CODING_CODE: 'Coding',
+    CODING: 'Coding',
   };
   // Priority ใน IW21 ของโรงงาน: 1 = Low · 2 = Medium · 3 = High (ใบงาน 08)
   var IW21_PRIORITY = { High: '3', Medium: '2' };
@@ -1094,7 +1099,9 @@ var Core = (function () {
   // รายการช่องที่โปรแกรมกรอกจากร่าง SAP (sapDraft) · ช่องที่ระบบไม่แน่ใจเว้นว่าง ไม่เดา (สเปกข้อ 38):
   // ไม่มีเครื่อง · ไม่มีตำแหน่ง SAP · อาการพิมพ์เอง (Short text ว่าง ให้คนพิมพ์เอง SAP ไม่ยอมให้ Save จนกว่าจะเติม)
   // breakdown = เครื่องหยุดไหม (ถามเฉพาะ BM) · คืน [{ key, value }] ตามลำดับบนจอ
-  function iw21Fields(draft, breakdown) {
+  // extra (sap-helper 22 ไม่บังคับ): { reportedBy, coding: { group, code } } ที่ sapAutoFill หาได้
+  function iw21Fields(draft, breakdown, extra) {
+    extra = extra || {};
     var out = [];
     function add(key, value) { if (text(value)) out.push({ key: key, value: text(value) }); }
     add('NOTI_TYPE', draft.notiType);
@@ -1105,6 +1112,11 @@ var Core = (function () {
     add('REQUIRED_END_DATE', draft.requiredEnd);
     if (draft.requiredEnd) add('REQUIRED_END_TIME', IW21_END_TIME);
     if (draft.notiType === 'BM' && breakdown === true) add('BREAKDOWN', 'X');
+    add('REPORTED_BY', extra.reportedBy);
+    if (extra.coding) {
+      add('CODING_GROUP', extra.coding.group);
+      add('CODING_CODE', extra.coding.code);
+    }
     add('REQUESTER_EMAIL', draft.requesterEmail);
     add('DESCRIPTION', draft.description);
     return out;
@@ -1112,11 +1124,19 @@ var Core = (function () {
 
   // ช่องที่คนต้องเติมเองในจอ SAP ก่อนกด Save (กล่อง [เปิด] ในโปรแกรม · สเปกข้อ 36)
   // งานรั่วไม่อยู่ในนี้: กล่องให้เลือกชนิดก่อนเริ่มกรอก
-  function iw21Manual(draft) {
-    var out = [
-      'Reported By: ใส่ชื่อของคุณ (คนเปิด Noti) แบบ EN.ชื่อ (SAP บังคับ ระบบไม่กรอกให้)',
-      'Coding: เลือกอาการจากรายการของ SAP (SAP บังคับ ระบบไม่กรอกให้)',
-    ];
+  // extra (sap-helper 22): ช่องที่ระบบกรอกให้ไม่อยู่ในกล่อง · ช่องที่หาไม่ได้บอกเหตุผล (extra.why)
+  function iw21Manual(draft, extra) {
+    extra = extra || {};
+    var why = extra.why || {};
+    var out = [];
+    if (!extra.reportedBy) {
+      out.push(why.reportedBy ? 'Reported By: ' + why.reportedBy + ' ใส่ชื่อของคุณแบบ EN.ชื่อ เอง (SAP บังคับ)'
+        : 'Reported By: ใส่ชื่อของคุณ (คนเปิด Noti) แบบ EN.ชื่อ (SAP บังคับ ระบบไม่กรอกให้)');
+    }
+    if (!extra.coding) {
+      out.push(why.coding ? 'Coding: ' + why.coding + ' เลือกอาการจากรายการของ SAP เอง (SAP บังคับ)'
+        : 'Coding: เลือกอาการจากรายการของ SAP (SAP บังคับ ระบบไม่กรอกให้)');
+    }
     if (draft.unsure.indexOf('NO_EQUIPMENT') >= 0) out.push('Equipment: ผู้แจ้งไม่ได้เลือกเครื่องจากรายการ ใส่เองถ้ามี');
     if (draft.unsure.indexOf('NO_LOCATION') >= 0) out.push('Functional loc.: งานนี้ยังไม่มีตำแหน่ง SAP ใส่เอง');
     if (draft.unsure.indexOf('SYMPTOM_OTHER') >= 0) out.push('Short text: อาการพิมพ์เอง ระบบเว้นว่างไว้ พิมพ์เอง (ร่าง: ' + draft.shortText + ')');
@@ -1136,6 +1156,76 @@ var Core = (function () {
 
   function sapLockMinutes(config) {
     return configNumber(config, 'SAP_LOCK_MINUTES', 10);
+  }
+
+  // ---------- แจ้งซ่อม SAP จากมือถือ (sap-helper 22 · นำร่องที่แอดมิน) ----------
+
+  // หมายเหตุแถว SAP_REQUEST และคำในแถว SAP_LOCK ของงานที่คอมรับไปจากคำสั่งจากมือถือ
+  var SAP_PHONE_NOTE = 'แจ้งซ่อม SAP จากมือถือ';
+  var SAP_PHONE_LOCK = 'สั่งจากมือถือ';
+  // งานจากมือถือไม่มีเวลาหมด: โปรแกรมเฝ้าจนคนกด Save ยกเลิก หรือปิดหน้าต่าง (เจ้าของ 8 ธ.ค. 2026)
+  // ระบบเผื่อไว้ 12 ชม. เผื่อคอมดับหรือโปรแกรมถูกปิดแบบไม่มีผลกลับมา (แล้วขึ้นป้ายแดงแบบเดิม)
+  var SAP_PHONE_LOCK_HOURS = 12;
+  // อาการที่ใช้รหัส "เสียง/สั่น/ความร้อน สูงผิดปกติ" · อาการอื่นทั้งหมด (รวมอื่น ๆ และรั่ว) ใช้ "เครื่องจักร/อุปกรณ์ ผิดปกติ"
+  var SAP_NOISE_SYMPTOMS = ['NOISE', 'HOT', 'VIBRATION'];
+  // ช่อง Reported By ของ IW21 ยาวได้ 12 ตัว (ใบ 08)
+  var SAP_REPORTED_BY_MAX = 12;
+
+  // สวิตช์โหมดนี้: ต้องเปิดทั้งโปรแกรม (SAP_HELPER_ON) และโหมด (SAP_PHONE_OPEN) · ค่าเริ่มต้นปิด
+  function sapPhoneOn(config) {
+    return helperOn(config) && configFlag(config, 'SAP_PHONE_OPEN', false);
+  }
+
+  // คนนี้ใช้โหมดนี้ได้ไหม (นำร่องเฉพาะแอดมิน เจ้าของ 8 ธ.ค. 2026)
+  function sapPhoneUser(user, config) {
+    return Boolean(user) && user.Role === 'ADMIN' && sapPhoneOn(config);
+  }
+
+  // คำสั่งจากมือถือล่าสุดของงาน: NONE · WAITING (ยังไม่มีคอมรับ) · OPENING (คอมรับแล้ว ล็อกอยู่) · DONE (จบแล้ว ดูประวัติ)
+  // request = แถว SAP_REQUEST · leakType = ชนิดงานรั่วที่เลือกตอนแจ้ง ("... · รั่ว น้ำ (WT)")
+  function sapPhoneRequest(logs, now, config) {
+    var request = null;
+    var picked = false;
+    (logs || []).forEach(function (l) {
+      if (l.Action === 'SAP_REQUEST') {
+        request = l;
+        picked = false;
+      } else if (request && l.Action === 'SAP_LOCK') {
+        picked = true;
+      }
+    });
+    if (!request) return { state: 'NONE', request: null, leakType: '' };
+    var leak = (/\(([A-Z]{2})\)$/.exec(String(request.Note || '')) || [])[1] || '';
+    var out = { state: 'WAITING', request: request, leakType: LEAK_TYPES[leak] ? leak : '' };
+    if (picked) out.state = sapLockInfo(logs, now, config).state === 'LOCKED' ? 'OPENING' : 'DONE';
+    return out;
+  }
+
+  // ค่าที่ระบบกรอกให้แอดมินในโหมดนี้ (ไม่ใช่โหมดนี้ = {}): reportedBy (ตัวใหญ่ ≤ 12 ตัว) · coding { group, code }
+  // why = เหตุผลที่หาไม่ได้ (กล่องต้องกรอกเองบอกคน) · ว่าง = ไม่ใช่โหมดนี้ (กล่องแบบเดิม)
+  // codingRows = ชีต SapCoding (listSapCoding) · symptomCode/equipmentId ของงาน
+  function sapAutoFill(user, job, codingRows, config) {
+    if (!sapPhoneUser(user, config)) return {};
+    var out = { why: {} };
+    var name = text(user.SAPReportedBy).toUpperCase();
+    if (!name) out.why.reportedBy = '';
+    else if (name.length > SAP_REPORTED_BY_MAX || /\s/.test(name)) out.why.reportedBy = 'ชื่อในชีต Users (SAPReportedBy) ยาวเกิน 12 ตัวหรือมีช่องว่าง ระบบไม่กรอกให้';
+    else out.reportedBy = name;
+    var equipmentId = text(job.EquipmentID);
+    if (equipmentId === NOT_MACHINE) {
+      var m = /^(\S+)\s+(\S+)$/.exec(text((config || {}).SAP_CODING_NO_MACHINE));
+      if (m) out.coding = { group: m[1].toUpperCase(), code: m[2] };
+      else out.why.coding = 'งานที่ไม่ใช่เครื่องจักรยังไม่ได้ตั้งรหัส (Config SAP_CODING_NO_MACHINE)';
+    } else if (!equipmentId) {
+      out.why.coding = 'ผู้แจ้งไม่ได้เลือกเครื่องจากรายการ ระบบหารหัสไม่ได้';
+    } else {
+      var want = sapEquipmentCode(equipmentId);
+      var row = (codingRows || []).filter(function (r) { return sapEquipmentCode(r.equipmentId) === want; })[0];
+      var code = row && (SAP_NOISE_SYMPTOMS.indexOf(text(job.SymptomCode)) >= 0 ? text(row.noise) : text(row.fault));
+      if (row && text(row.group) && code) out.coding = { group: text(row.group).toUpperCase(), code: code };
+      else out.why.coding = 'ไม่มีรหัสของเครื่องนี้ในชีต SapCoding';
+    }
+    return out;
   }
 
   // สถานะล็อกของงานจากแถวประวัติของงานนั้น (เรียงตามลำดับที่จด) · now = เวลาตอนนี้ (YYYY-MM-DD HH:mm:ss)
@@ -1161,7 +1251,7 @@ var Core = (function () {
       lock: lock,
       end: end,
       filled: filled,
-      expiresAt: addHours(lock.At, sapLockMinutes(config) / 60),
+      expiresAt: addHours(lock.At, String(lock.Note || '').indexOf(SAP_PHONE_LOCK) >= 0 ? SAP_PHONE_LOCK_HOURS : sapLockMinutes(config) / 60),
       deviceId: (/คอม (PC-\d+)/.exec(String(lock.Note || '')) || [])[1] || '',
       timedOut: false,
     };
@@ -1186,7 +1276,8 @@ var Core = (function () {
   // ค่าเดียวกันไหม ตามสิ่งที่ SAP ทำกับค่าหลัง Save (ลองกับ SAP จริง 1 ธ.ค. 2026 · mistakes.md ข้อ 32):
   // รหัสและอีเมลเป็นตัวใหญ่ · เครื่องอาจมี 0 นำหน้า · Description ดูที่ sapDescriptionExtra
   function sapSameValue(key, sent, read) {
-    if (key === 'FUNC_LOC' || key === 'REQUESTER_EMAIL') return text(sent).toUpperCase() === text(read).toUpperCase();
+    if (key === 'FUNC_LOC' || key === 'REQUESTER_EMAIL' || key === 'REPORTED_BY') return text(sent).toUpperCase() === text(read).toUpperCase();
+    if (key === 'CODING') return text(sent).replace(/\s+/g, ' ').toUpperCase() === text(read).replace(/\s+/g, ' ').toUpperCase();
     if (key === 'EQUIPMENT') return sapEquipmentCode(sent) === sapEquipmentCode(read);
     return text(sent) === text(read);
   }
@@ -1210,15 +1301,18 @@ var Core = (function () {
   // ช่องที่ไม่ได้อ่าน (ไม่มีใน read) ไม่ตัดสิน แต่บอกชื่อใน unread · คืน { manual, changes, unread }
   // changes: [{ key, label, kind, from, to }] kind: EDITED (คนแก้) · ADDED (คนเติมช่องที่ระบบเว้นว่าง หรือพิมพ์ต่อท้าย Description)
   // · REMOVED (คนลบ) · BY_EQUIPMENT (Functional loc. เปลี่ยนพร้อมเครื่อง: SAP เติมตำแหน่งตามเครื่องได้ จึงไม่ฟันว่าคนแก้ · mistakes.md ข้อ 32)
+  // sap-helper 22: Reported By และ Coding ที่โปรแกรมกรอกเอง (sent มี) เทียบเหมือนช่องอื่น ไม่นับเป็น "คนกรอกเอง"
+  //   Coding ที่ส่งเป็น CODING_GROUP + CODING_CODE รวมเป็น "กลุ่ม รหัส" แบบที่อ่านจาก IW23
   function sapReadBack(sent, read) {
-    sent = sent || {};
+    sent = Object.assign({}, sent || {});
     read = read || {};
     var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
-    var manual = Object.keys(SAP_MANUAL_FIELDS).filter(function (k) { return text(read[k]); })
+    if (text(sent.CODING_GROUP) || text(sent.CODING_CODE)) sent.CODING = (text(sent.CODING_GROUP) + ' ' + text(sent.CODING_CODE)).trim();
+    var manual = Object.keys(SAP_MANUAL_FIELDS).filter(function (k) { return text(read[k]) && !text(sent[k]); })
       .map(function (k) { return { key: k, label: SAP_MANUAL_FIELDS[k], value: text(read[k]) }; });
     var changes = [];
     var unread = [];
-    SAP_COMPARE_FIELDS.forEach(function (k) {
+    SAP_COMPARE_FIELDS.concat(Object.keys(SAP_MANUAL_FIELDS).filter(function (k) { return text(sent[k]); })).forEach(function (k) {
       var from = text(sent[k]);
       if (!has(read, k)) {
         if (from) unread.push(IW21_FIELD_LABEL[k]);
@@ -1557,6 +1651,13 @@ var Core = (function () {
     sapEquipmentCode: sapEquipmentCode,
     sapLockMinutes: sapLockMinutes,
     sapLockInfo: sapLockInfo,
+    SAP_PHONE_NOTE: SAP_PHONE_NOTE,
+    SAP_PHONE_LOCK: SAP_PHONE_LOCK,
+    SAP_PHONE_LOCK_HOURS: SAP_PHONE_LOCK_HOURS,
+    sapPhoneOn: sapPhoneOn,
+    sapPhoneUser: sapPhoneUser,
+    sapPhoneRequest: sapPhoneRequest,
+    sapAutoFill: sapAutoFill,
     usableEmail: usableEmail,
     emailRequired: emailRequired,
     missingEmailWarning: missingEmailWarning,

@@ -162,6 +162,7 @@ fieldset.field .choice { margin-bottom: 8px; }
 /* หน้าจัดการผู้ใช้ */
 .toolbar { display: flex; gap: 8px; }
 .toolbar button { flex: 1; }
+button.wide { width: 100%; margin-bottom: 8px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .person {
   display: flex;

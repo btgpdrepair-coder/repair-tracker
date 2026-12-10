@@ -240,6 +240,8 @@ button.link { min-height: 44px; border: 0; background: none; color: var(--primar
   background: rgba(0, 0, 0, 0.55); color: #FFFFFF;
 }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.manage-tabs { flex-wrap: nowrap; overflow-x: auto; margin-top: 12px; }
+.manage-tabs .chip { flex-shrink: 0; }
 .chip { min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; font-weight: 600; }
 .chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
 .suggest { display: flex; flex-wrap: wrap; gap: 6px; }

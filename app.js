@@ -95,6 +95,7 @@
     my: ['listMyJobs'],
     new: ['reportOptions'],
     users: ['listUsers'],
+    manage: ['listUsers'],
     devices: ['listDevices'],
     all: ['listJobs', { view: 'all' }],
     todo: ['todo'],
@@ -109,6 +110,8 @@
     // sap-helper 24: ป้ายทดลองของแขก ใช้ guestOptions (แขกเรียก reportOptions ไม่ได้)
     if (params.get('guest') === '1') return;
     var request = page === 'job' ? ['jobDetail', { jobId: params.get('id') }] : PAGE_DATA[page];
+    // หน้าจัดการแท็บคอมหรือ User SAP ใช้รายการคอม ไม่ใช่รายชื่อผู้ใช้
+    if (page === 'manage' && /^(pc|sap)$/.test(params.get('tab') || '')) request = PAGE_DATA.devices;
     if (!request) return;
     var pending = callApi(request[0], request[1]);
     pending.catch(function () { /* หน้าที่ใช้ผลนี้จัดการ error เอง */ });
@@ -343,9 +346,32 @@
     document.body.appendChild(overlay);
   }
 
-  // หน้าจัดการผู้ใช้ของแอดมิน (ตาม mockup Users.html)
+  // แอปใช้ง่าย 11: หน้า "จัดการ" ของแอดมิน = แท็บ ผู้ใช้ · คอม · User SAP (ปุ่มเมนู ?page=manage · mockup-v3 s-admin-pcs)
+  var MANAGE_TABS = [['users', 'ผู้ใช้'], ['pc', 'คอม'], ['sap', 'User SAP']];
+
+  function showManage(me, tab) {
+    if (tab === 'pc' || tab === 'sap') return showDevices(me, tab);
+    showUsers(me);
+  }
+
+  function manageTabs(me, current) {
+    var card = el('section', 'card');
+    card.appendChild(el('h1', '', 'จัดการ'));
+    var bar = el('div', 'chips manage-tabs');
+    MANAGE_TABS.forEach(function (t) {
+      var chip = el('button', 'chip', t[1]);
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(t[0] === current));
+      chip.addEventListener('click', function () { if (t[0] !== current) showManage(me, t[0]); });
+      bar.appendChild(chip);
+    });
+    card.appendChild(bar);
+    return card;
+  }
+
+  // หน้าจัดการผู้ใช้ของแอดมิน (ตาม mockup Users.html) · แท็บ "ผู้ใช้" ของหน้าจัดการ
   function showUsers(me) {
-    var main = screen('จัดการผู้ใช้');
+    var main = screen('จัดการ');
     main.appendChild(el('p', 'muted', 'กำลังโหลดรายชื่อ…'));
 
     api('listUsers').then(function (res) {
@@ -358,10 +384,8 @@
       qrButton.addEventListener('click', function () { showFriendQr(function () { showUsers(me); }); });
       var reload = el('button', 'small', 'โหลดใหม่');
       reload.addEventListener('click', function () { showUsers(me); });
-      var devices = el('button', 'small', 'คอมที่ผูก');
-      devices.addEventListener('click', function () { showDevices(me); });
+      main.appendChild(manageTabs(me, 'users'));
       tools.appendChild(qrButton);
-      tools.appendChild(devices);
       tools.appendChild(reload);
       main.appendChild(tools);
 
@@ -687,25 +711,27 @@
     return d.label || d.pcName + ' · ' + d.winUser;
   }
 
-  // หน้าคอมที่ผูก (แอดมิน): ชื่อคอม · บัญชี Windows · รุ่น · ใช้ล่าสุด · ปิดใช้ได้ทันที
-  // + User SAP ที่ผูก (sap-helper 13): ยกเลิกการผูกได้ (ผูกผิดคน)
-  function showDevices(me) {
-    var main = screen('คอมที่ผูก');
-    main.appendChild(el('p', 'muted', 'กำลังโหลดรายการคอม…'));
+  // แท็บ "คอม" ของหน้าจัดการ (แอดมิน): ชื่อคอม · บัญชี Windows · รุ่น · ใช้ล่าสุด · ปิดใช้ได้ทันที
+  // แท็บ "User SAP" (sap-helper 13): ยกเลิกการผูกได้ (ผูกผิดคน) · ทั้งสองแท็บใช้ listDevices ตัวเดียวกัน
+  function showDevices(me, tab) {
+    tab = tab === 'sap' ? 'sap' : 'pc';
+    var main = screen('จัดการ');
+    main.appendChild(el('p', 'muted', tab === 'sap' ? 'กำลังโหลดรายการ User SAP…' : 'กำลังโหลดรายการคอม…'));
     api('listDevices').then(function (res) {
       main.innerHTML = '';
       if (!res.ok) return showError(res.error.message);
-      var devices = res.data.devices;
-      var active = devices.filter(function (d) { return !d.disabled; });
-
+      main.appendChild(manageTabs(me, tab));
       var tools = el('div', 'toolbar');
-      var users = el('button', 'small', 'จัดการผู้ใช้');
-      users.addEventListener('click', function () { showUsers(me); });
       var reload = el('button', 'small', 'โหลดใหม่');
-      reload.addEventListener('click', function () { showDevices(me); });
-      tools.appendChild(users);
+      reload.addEventListener('click', function () { showDevices(me, tab); });
       tools.appendChild(reload);
       main.appendChild(tools);
+      if (tab === 'sap') {
+        main.appendChild(sapUsersCard(res.data.sapUsers || []));
+        return;
+      }
+      var devices = res.data.devices;
+      var active = devices.filter(function (d) { return !d.disabled; });
 
       var card = el('section', 'card');
       card.appendChild(el('h1', '', 'คอมที่ใช้อยู่ ' + active.length + ' เครื่อง'));
@@ -764,9 +790,8 @@
         card.appendChild(item);
       });
       main.appendChild(card);
-      main.appendChild(sapUsersCard(res.data.sapUsers || []));
     }).catch(function () {
-      showError('โหลดรายการคอมไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่');
+      showError((tab === 'sap' ? 'โหลดรายการ User SAP ไม่สำเร็จ' : 'โหลดรายการคอมไม่สำเร็จ') + ' ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่');
     });
 
     function sapUsersCard(sapUsers) {
@@ -795,7 +820,7 @@
             api('revokeSapUser', { sapUser: u.sapUser })
               .then(function (r) {
                 if (!r.ok) window.alert(r.error.message);
-                showDevices(me);
+                showDevices(me, 'sap');
               })
               .catch(function () {
                 window.alert('ส่งไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่');
@@ -3389,6 +3414,7 @@
       var done = el('section', 'card');
       done.appendChild(el('p', 'todo-done', 'วันนี้ไม่มีงานรอคุณ ✓'));
       main.appendChild(done);
+      adminQueues(me, main);
       return;
     }
     data.groups.filter(function (g) { return g.action && !hideEmpty(me, g); }).forEach(function (g) {
@@ -3433,6 +3459,24 @@
       if (g.code === 'proxied') box.appendChild(el('p', 'notice', 'แตะงานเพื่อดูหรือเปลี่ยนระดับ · ผลของคุณใช้แทนผลที่ประเมินแทนได้เสมอ'));
       main.appendChild(box);
     });
+    adminQueues(me, main);
+  }
+
+  // แอปใช้ง่าย 11 (จากรีวิวใบ 04): เมนูแอดมินไม่มีปุ่มคิวแล้ว งานที่ต้องทำของแอดมินเป็นงานดูแลระบบ
+  // จึงมีทางเข้าคิวงานซ่อมเดิมและภาพรวมไว้ท้ายหน้านี้ (ตัดสินเองยังไม่ได้ถามเจ้าของ · ใบ 11)
+  var ADMIN_QUEUES = [['noti', 'รอเปิด Noti'], ['close', 'รอปิดงาน'], ['repair', 'รอซ่อม'], ['assess', 'รอประเมิน']];
+
+  function adminQueues(me, main) {
+    if (me.role !== 'ADMIN') return;
+    var card = el('section', 'card');
+    card.appendChild(el('h2', '', 'คิวงานซ่อม · ทุกแผนก'));
+    var bar = el('div', 'chips');
+    ADMIN_QUEUES.forEach(function (q) {
+      bar.appendChild(actionButton('chip', q[1], function () { showQueue(me, q[0]); }));
+    });
+    bar.appendChild(actionButton('chip', 'ภาพรวม', function () { showOverview(me); }));
+    card.appendChild(bar);
+    main.appendChild(card);
   }
 
   // ---------- งานที่ต้องทำของแอดมิน (app-simplify 04 · สเปกข้อ 13) ----------
@@ -4222,8 +4266,9 @@
     if (me.status === 'PENDING') return showStatus(me, 'แอดมินจะอนุมัติให้เร็วที่สุด เมื่ออนุมัติแล้วเมนูในแชทจะเปลี่ยนตามโรล');
     if (me.status === 'DISABLED') return showStatus(me, 'ติดต่อแอดมินถ้าคิดว่าเป็นความผิดพลาด');
     if (page === 'register') return showStatus(me, 'คุณลงทะเบียนและได้รับอนุมัติแล้ว');
-    if (page === 'users') {
-      if (me.role === 'ADMIN') return showUsers(me);
+    // แอปใช้ง่าย 11: ปุ่มเมนู "จัดการ" (แท็บ ?tab=users|pc|sap) · ลิงก์เก่า users และ devices ยังเปิดแท็บเดิมได้
+    if (page === 'manage' || page === 'users') {
+      if (me.role === 'ADMIN') return showManage(me, page === 'users' ? 'users' : params.get('tab'));
       return showError('หน้านี้สำหรับแอดมินเท่านั้น');
     }
     // sap-helper 12: QR บนหน้าต่างโปรแกรม "เปิด Noti" ที่คอมยังไม่ได้ผูก
@@ -4237,7 +4282,7 @@
       return showError('QR นี้ใช้ผูก User SAP กับหัวหน้ากะ จป หรือแอดมิน ให้เจ้าของ User SAP เป็นคนสแกน');
     }
     if (page === 'devices') {
-      if (me.role === 'ADMIN') return showDevices(me);
+      if (me.role === 'ADMIN') return showDevices(me, 'pc');
       return showError('หน้านี้สำหรับแอดมินเท่านั้น');
     }
     if (page === 'new') {

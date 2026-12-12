@@ -708,7 +708,12 @@ var Core = (function () {
   // รับเฉพาะ YYYY-MM-DD · ปี พ.ศ. (เกิน 2400) แปลงเป็น ค.ศ. · แบบ ทับ (25/11/2026) ไม่รับ เพราะชีตแต่ละภาษาเรียงวัน/เดือนต่างกัน
   // อ่านไม่ออกไม่เงียบ: notiGate ส่ง error ให้หน้ารายละเอียดงานบอกแอดมิน
   function assessFirstFrom(config) {
-    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text((config || {}).ASSESS_BEFORE_NOTI_FROM));
+    return configDate(config, 'ASSESS_BEFORE_NOTI_FROM');
+  }
+
+  // วันที่ใน Config แบบ YYYY-MM-DD (ปี พ.ศ. แปลงให้) · ว่างหรืออ่านไม่ออก = ''
+  function configDate(config, key) {
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text((config || {})[key]));
     if (!m) return '';
     var y = +m[1];
     var mo = +m[2];
@@ -1161,6 +1166,64 @@ var Core = (function () {
 
   function sapLockMinutes(config) {
     return configNumber(config, 'SAP_LOCK_MINUTES', 10);
+  }
+
+  // ---------- คิว SAP แท็บรอทำใน SAP (sap-helper 17) ----------
+
+  // คำสั่งในแอปที่ต้องทำต่อใน SAP (สเปกข้อ 31) → สิ่งที่ต้องทำใน IW22
+  var SAP_TODO_COMMAND = { CLOSE: 'CLOSE', SEND_BACK: 'REJECT', NOT_FIXED: 'REJECT', CANCEL: 'CANCEL' };
+  var SAP_TODO_LABEL = { CLOSE: 'ปิด Noti', REJECT: 'reject Noti', CANCEL: 'ยกเลิก Noti' };
+  // ชื่อคำสั่งในแอป (ใช้นำหน้าเหตุผล และในประวัติงาน) · เหตุผลที่ถูกข้าม ("ไม่ได้ ... เพราะ___")
+  var SAP_TODO_FROM_APP = { CLOSE: 'ปิดงาน', SEND_BACK: 'ส่งกลับ', NOT_FIXED: 'ผู้แจ้งบอกยังไม่หาย', CANCEL: 'ยกเลิก' };
+  var SAP_TODO_BECAUSE = { CLOSE: 'ปิดงานแล้ว', SEND_BACK: 'ส่งกลับอีกครั้ง', NOT_FIXED: 'ผู้แจ้งบอกยังไม่หายอีกครั้ง', CANCEL: 'ยกเลิกงานแล้ว' };
+  // แถวผล SAP ที่ทำให้คำสั่งออกจากคิว · SAP_DONE = โปรแกรมทำใน IW22 แล้ว (ใบ 18)
+  var SAP_TODO_END = ['SAP_DONE', 'SAP_DONE_MANUAL', 'SAP_SKIPPED'];
+
+  // วันเปิดใช้แท็บ (Config SAP_TODO_FROM) · ว่าง = ยังไม่เปิด
+  function sapTodoFrom(config) {
+    return configDate(config, 'SAP_TODO_FROM');
+  }
+
+  // ข้อความในแท็บเมื่อยังไม่ใช้ ('' = ใช้แล้ว)
+  function sapTodoNote(config) {
+    var raw = text((config || {}).SAP_TODO_FROM);
+    if (!raw) return 'ยังไม่เปิดใช้แท็บนี้ (แอดมินพิมพ์วันเริ่มใน Config SAP_TODO_FROM) · ปิด/reject/ยกเลิก Noti ใน SAP เองแบบเดิม';
+    if (!sapTodoFrom(config)) return 'Config SAP_TODO_FROM "' + raw + '" อ่านไม่ออก (ต้องพิมพ์แบบ 2026-12-15) แท็บนี้จึงยังไม่ใช้ · แจ้งแอดมิน';
+    return '';
+  }
+
+  // รายการรอทำใน SAP ของงาน 1 งาน (สเปกข้อ 31–33): คำสั่งล่าสุดใน StatusLog ที่เกิดตั้งแต่วันเปิดใช้ และยังไม่มีผล SAP ตามมา
+  // งานไม่มีเลข Noti ไม่มีอะไรทำใน SAP · คืน null หรือ { row, command, label, reason }
+  // reason = "ส่งกลับ: ยังซึม" (ปิดงานไม่มีเหตุผล = '')
+  function sapTodo(job, logs, config) {
+    var from = sapTodoFrom(config);
+    if (!from || !text(job.NotiNo)) return null;
+    var last = -1;
+    (logs || []).forEach(function (l, i) {
+      if (Object.prototype.hasOwnProperty.call(SAP_TODO_COMMAND, l.Action)) last = i;
+    });
+    if (last < 0) return null;
+    var row = logs[last];
+    if (normalizeTime(row.At).slice(0, 10) < from) return null;
+    if (logs.slice(last + 1).some(function (l) { return SAP_TODO_END.indexOf(l.Action) >= 0; })) return null;
+    var command = SAP_TODO_COMMAND[row.Action];
+    var note = text(row.Note);
+    return {
+      row: row,
+      command: command,
+      label: SAP_TODO_LABEL[command],
+      reason: row.Action === 'CLOSE' ? '' : SAP_TODO_FROM_APP[row.Action] + (note ? ': ' + note : ''),
+    };
+  }
+
+  // "คำสั่งส่งกลับ 2026-12-15 10:00 ของ ชื่อคน" ใช้ในหมายเหตุของแถว SAP_SKIPPED และ SAP_DONE_MANUAL
+  function sapTodoOrigin(todo, deciderName) {
+    return 'คำสั่ง' + SAP_TODO_FROM_APP[todo.row.Action] + ' ' + normalizeTime(todo.row.At).slice(0, 16) + ' ของ ' + deciderName;
+  }
+
+  // หมายเหตุแถว SAP_SKIPPED: คำสั่งเก่าถูกแทนด้วยคำสั่งใหม่ (newAction) ก่อนมีคนทำใน SAP (สเปกข้อ 32)
+  function sapSkipNote(todo, newAction, notiNo, deciderName) {
+    return 'ไม่ได้ ' + todo.label + ' ' + text(notiNo) + ' ใน SAP เพราะ' + SAP_TODO_BECAUSE[newAction] + ' (' + sapTodoOrigin(todo, deciderName) + ')';
   }
 
   // ---------- แจ้งซ่อม SAP จากมือถือ (sap-helper 22 · นำร่องที่แอดมิน) ----------
@@ -1732,6 +1795,11 @@ var Core = (function () {
     REPAIR_PICK_OTHER: REPAIR_PICK_OTHER,
     photoRounds: photoRounds,
     CANCEL_REASON: CANCEL_REASON,
+    sapTodo: sapTodo,
+    sapTodoNote: sapTodoNote,
+    sapTodoOrigin: sapTodoOrigin,
+    sapSkipNote: sapSkipNote,
+    SAP_TODO_LABEL: SAP_TODO_LABEL,
     jobPermissions: jobPermissions,
     canOpenNoti: canOpenNoti,
     IMPACT: IMPACT,

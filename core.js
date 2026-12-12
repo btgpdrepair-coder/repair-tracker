@@ -1225,6 +1225,51 @@ var Core = (function () {
   function sapSkipNote(todo, newAction, notiNo, deciderName) {
     return 'ไม่ได้ ' + todo.label + ' ' + text(notiNo) + ' ใน SAP เพราะ' + SAP_TODO_BECAUSE[newAction] + ' (' + sapTodoOrigin(todo, deciderName) + ')';
   }
+  // ---------- sap-helper 19: ตรวจสถานะ SAP รายชั่วโมง ----------
+  // สถานะที่โปรแกรมอ่านจากหน้ารายการ Noti เป็นค่ากลาง (โปรแกรมแปลงชื่อสถานะในจอ SAP เอง) · เก็บในชีต Jobs SAPStatus · SAPStatusNoti · SAPStatusAt
+  var SAP_STATUS_LABEL = {
+    OPEN: 'เปิดอยู่ใน SAP',
+    CLOSED: 'ปิดใน SAP แล้ว',
+    CANCELLED: 'ยกเลิกใน SAP แล้ว',
+    NOT_FOUND: 'ไม่เจอเลข Noti นี้ใน SAP อาจพิมพ์ผิด',
+  };
+  var SAP_MISMATCH_ADVICE = {
+    CLOSED: 'แอปไม่เปลี่ยนสถานะให้เอง · ถามช่างหรือคนที่ปิดใน SAP ว่าซ่อมเสร็จจริงไหม ถ้าเสร็จแล้วให้ช่างแนบรูปหลังซ่อมแล้วปิดงานในแอป',
+    CLOSED_REPAIRED: 'แอปไม่เปลี่ยนสถานะให้เอง · ตรวจงานแล้วกดปิดงานในแอปตามปกติ',
+    CANCELLED: 'แอปไม่เปลี่ยนสถานะให้เอง · ถามคนที่ยกเลิกใน SAP ถ้ายกเลิกจริงให้กดยกเลิกงานในแอปพร้อมเหตุผล',
+    NOT_FOUND: 'แอปไม่เปลี่ยนสถานะให้เอง · ตรวจเลข Noti กับ SAP ถ้าพิมพ์ผิดแจ้งแอดมินให้แก้เลขในชีต Jobs',
+  };
+  // คำสั่งในแท็บรอทำใน SAP ที่สถานะนี้แปลว่าทำใน SAP แล้ว (reject ดูจากสถานะไม่ได้ จึงรอคนกด)
+  var SAP_STATUS_DONE = { CLOSE: 'CLOSED', CANCEL: 'CANCELLED' };
+  var SAP_CHECK_MIN_MINUTES = 15;
+
+  // ค่าที่โปรแกรมส่งมา → รหัสที่รู้จัก ('' = ไม่รู้จัก)
+  function sapStatusCode(raw) {
+    var code = text(raw).toUpperCase();
+    return Object.prototype.hasOwnProperty.call(SAP_STATUS_LABEL, code) ? code : '';
+  }
+
+  // รอบตรวจ (นาที) จาก Config SAP_CHECK_MINUTES · ว่างหรืออ่านไม่ออก = 60 · ถี่สุด 15
+  function sapCheckMinutes(config) {
+    return Math.max(SAP_CHECK_MIN_MINUTES, configNumber(config, 'SAP_CHECK_MINUTES', 60));
+  }
+
+  // ป้ายสถานะไม่ตรงกับ SAP (สเปกข้อ 52): งานยังไม่จบในแอป แต่เลข Noti ปัจจุบันปิด ยกเลิก หรือหาไม่เจอใน SAP · null = ตรงกันหรือยังไม่เคยตรวจ
+  // ผลที่อ่านจากเลข Noti เก่า (แก้เลขแล้ว) ไม่นับ
+  function sapMismatch(job) {
+    if (OPEN_STATUSES.indexOf(job.Status) < 0) return null;
+    var noti = text(job.NotiNo);
+    var code = sapStatusCode(job.SAPStatus);
+    if (!noti || text(job.SAPStatusNoti) !== noti || !code || code === 'OPEN') return null;
+    var advice = code === 'CLOSED' && job.Status === JOB_STATUS.REPAIRED ? 'CLOSED_REPAIRED' : code;
+    return { code: code, label: SAP_STATUS_LABEL[code], notiNo: noti, at: normalizeTime(job.SAPStatusAt), advice: SAP_MISMATCH_ADVICE[advice] };
+  }
+
+  // รายการในแท็บรอทำใน SAP ที่สถานะที่อ่านได้บอกว่าทำใน SAP แล้ว
+  function sapTodoSeenDone(todo, code) {
+    return Boolean(todo) && SAP_STATUS_DONE[todo.command] === code;
+  }
+
 
   // ---------- แจ้งซ่อม SAP จากมือถือ (sap-helper 22 · นำร่องที่แอดมิน) ----------
 
@@ -1799,6 +1844,11 @@ var Core = (function () {
     sapTodoNote: sapTodoNote,
     sapTodoOrigin: sapTodoOrigin,
     sapSkipNote: sapSkipNote,
+    SAP_STATUS_LABEL: SAP_STATUS_LABEL,
+    sapStatusCode: sapStatusCode,
+    sapCheckMinutes: sapCheckMinutes,
+    sapMismatch: sapMismatch,
+    sapTodoSeenDone: sapTodoSeenDone,
     SAP_TODO_LABEL: SAP_TODO_LABEL,
     jobPermissions: jobPermissions,
     canOpenNoti: canOpenNoti,

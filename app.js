@@ -2012,6 +2012,9 @@
     // sap-helper 17: แท็บรอทำใน SAP (หมายเหตุบอกคำสั่งในแอป คนตัดสิน และคนกด)
     SAP_DONE_MANUAL: 'ทำใน SAP เองแล้ว',
     SAP_SKIPPED: 'ไม่ต้องทำใน SAP แล้ว',
+    // sap-helper 19: รอบตรวจสถานะของโปรแกรม (หมายเหตุบอกสถานะ เลข Noti และคอม)
+    SAP_STATUS: 'สถานะใน SAP เปลี่ยน',
+    SAP_DONE: 'ทำใน SAP แล้ว',
   };
 
   // nav คือหน้าที่เปิดมา { label, go(notice) } ใช้ทำปุ่มย้อนกลับ (ไม่มีถ้าเปิดจากลิงก์ตรง)
@@ -2043,6 +2046,21 @@
     return box;
   }
 
+  // sap-helper 19: "Noti 1080 2521 · ปิดใน SAP แล้ว (ตรวจเมื่อ ... จากคอมกลาง) · ในแอปยังกำลังซ่อม" + คำแนะนำ
+  function sapMismatchBox(job, m) {
+    var box = el('p', 'error');
+    box.appendChild(el('b', '', 'สถานะไม่ตรงกับ SAP'));
+    box.appendChild(document.createElement('br'));
+    box.appendChild(document.createTextNode('Noti ' + Core.formatNoti(m.notiNo) + ' · '));
+    box.appendChild(el('b', '', m.label));
+    var label = Core.JOB_STATUS_LABEL[job.status] || [job.status];
+    box.appendChild(document.createTextNode(' (ตรวจเมื่อ ' + shortTime(m.at) + ' จากคอมกลาง)'));
+    box.appendChild(document.createElement('br'));
+    box.appendChild(document.createTextNode('ในแอปยัง' + label[0] + ' · '));
+    box.appendChild(document.createTextNode(m.advice));
+    return box;
+  }
+
   // ข้อความนำหน้าเหตุผลที่ส่งกลับ: ผู้แจ้งบอกว่ายังไม่หาย (ใบงาน 29) · งานแก้เองที่ถูกส่งกลับ (ใบงาน 25) · หัวหน้ากะส่งกลับให้ช่าง
   function sentBackText(data) {
     if (data.sentBack.byReporter) return 'ผู้แจ้งบอกว่ายังไม่หาย: ';
@@ -2058,8 +2076,9 @@
     return null;
   }
 
-  // ป้ายเดียวของงานในรายการ: ค้าง > ส่งกลับ > สถานะ
+  // ป้ายเดียวของงานในรายการ: ไม่ตรงกับ SAP > ค้าง > ส่งกลับ > สถานะ
   function listBadge(job, short) {
+    if (job.sapMismatch) return badge(short ? 'ไม่ตรง SAP' : 'ไม่ตรงกับ SAP', 'err');
     if (job.overdue) return badge(short ? 'ค้าง' : 'ค้างเกิน ' + job.overdueLimit, 'err');
     if (job.sentBack) return badge('ส่งกลับ', 'back');
     var label = Core.JOB_STATUS_LABEL[job.status] || [job.status, 'off'];
@@ -2281,6 +2300,8 @@
     card.appendChild(row('แจ้งโดย', el('span', '', [data.reporter.name, data.reporter.department].filter(Boolean).join(' · '))));
     card.appendChild(row('แจ้งเมื่อ', el('span', '', shortTime(job.createdAt) + ' · แจ้งมา ' + Core.ageText(job.createdAt, data.now))));
     if (job.notiNo) card.appendChild(row('เลข Noti', el('span', 'mono', Core.formatNoti(job.notiNo))));
+    // sap-helper 19: ป้ายสถานะไม่ตรงกับ SAP + คำแนะนำ (แอปไม่เปลี่ยนสถานะให้เอง)
+    if (data.sapMismatch) card.appendChild(sapMismatchBox(job, data.sapMismatch));
     // sap-helper 22: คำสั่ง "แจ้งซ่อม SAP" จากมือถือ รอคอมรับ · คอมกรอกแล้วรอคนกด Save
     if (data.sapPhone) card.appendChild(el('p', 'notice', data.sapPhone.message));
     // สั่งซ้ำ (เจ้าของ 9 ธ.ค. 2026): ครั้งก่อนออกจาก SAP โดยไม่ Save
@@ -3446,11 +3467,14 @@
       if (g.code === 'users') pendingUserRows(me, g, card);
       else if (g.code === 'pcs') oldPcRows(me, data, g, card);
       else if (g.code === 'mismatch') {
-        // sap-helper 19 เติมข้อมูล · แตะงานเข้าหน้ารายละเอียด (ป้ายและคำแนะนำอยู่ที่นั่น)
+        // sap-helper 19: ชื่องาน + สถานะใน SAP · แตะงานเข้าหน้ารายละเอียด (ป้ายและคำแนะนำอยู่ที่นั่น)
         g.jobs.forEach(function (job) {
           var line = el('button', 'mini');
           line.type = 'button';
-          line.appendChild(el('span', '', job.title + (job.department ? ' · ' + job.department : '')));
+          var left = el('span', 'mini-two');
+          left.appendChild(el('span', '', job.title + (me.role === 'ADMIN' && job.department ? ' · ' + job.department : '')));
+          if (job.sapMismatch) left.appendChild(el('small', 'muted', 'Noti ' + Core.formatNoti(job.notiNo) + ' · ' + job.sapMismatch.label));
+          line.appendChild(left);
           line.addEventListener('click', function () { showJob(me, job.jobId, nav); });
           card.appendChild(line);
         });
@@ -3472,12 +3496,13 @@
           line.appendChild(el('span', '', Core.ageText(job.proxied[0].at, data.now) + 'ก่อน'));
         } else {
           line.appendChild(el('span', '', job.title));
-          line.appendChild(el('span', '', g.code === 'assess-first' ? job.waiting : todoAge(job, data.now)));
+          line.appendChild(el('span', '', g.code === 'assess-first' ? job.waiting : g.code === 'sap' ? job.sapTodo : todoAge(job, data.now)));
         }
         line.addEventListener('click', function () { showJob(me, job.jobId, nav); });
         box.appendChild(line);
       });
       if (g.code === 'pc') box.appendChild(el('p', 'notice', 'เปิดด้วยโปรแกรม "เปิด Noti" บนคอมกลาง · ถ้าโปรแกรมใช้ไม่ได้ ใส่เลข Noti เองได้ในหน้ารายละเอียดงาน'));
+      if (g.code === 'sap') box.appendChild(el('p', 'notice', 'ปิด · reject · ยกเลิก Noti ใน SAP ที่คอมกลาง ดูได้ในแท็บ "รอทำใน SAP" ของโปรแกรม "เปิด Noti"'));
       if (g.code === 'proxied') box.appendChild(el('p', 'notice', 'แตะงานเพื่อดูหรือเปลี่ยนระดับ · ผลของคุณใช้แทนผลที่ประเมินแทนได้เสมอ'));
       main.appendChild(box);
     });

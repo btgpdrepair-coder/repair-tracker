@@ -1131,7 +1131,10 @@ var Core = (function () {
     extra = extra || {};
     var why = extra.why || {};
     var out = [];
-    if (!extra.reportedBy) {
+    if (extra.reportedBy) {
+      // sap-helper 21: ชื่อมาจากชีต Users (จำจากการ Save ครั้งก่อน) คนเห็นจอก่อน Save ให้ตรวจ
+      out.push('Reported By: ระบบกรอก ' + extra.reportedBy + ' ให้แล้ว ตรวจว่าเป็นชื่อคุณ');
+    } else {
       out.push(why.reportedBy ? 'Reported By: ' + why.reportedBy + ' ใส่ชื่อของคุณแบบ EN.ชื่อ เอง (SAP บังคับ)'
         : 'Reported By: ใส่ชื่อของคุณ (คนเปิด Noti) แบบ EN.ชื่อ (SAP บังคับ ระบบไม่กรอกให้)');
     }
@@ -1245,16 +1248,25 @@ var Core = (function () {
     return Boolean(loc) && (code === loc || code.indexOf(loc + '-') === 0);
   }
 
-  // ค่าที่ระบบกรอกให้แอดมินในโหมดนี้ (ไม่ใช่โหมดนี้ = {}): reportedBy (ตัวใหญ่ ≤ 12 ตัว) · coding { group, code }
-  // why = เหตุผลที่หาไม่ได้ (กล่องต้องกรอกเองบอกคน) · ว่าง = ไม่ใช่โหมดนี้ (กล่องแบบเดิม)
+  // Reported By ที่ใส่ใน SAP ได้: ตัวใหญ่ (SAP เปลี่ยนเอง) 1–12 ตัว ไม่มีช่องว่าง · ไม่ผ่าน = ''
+  function sapReportedByName(value) {
+    var name = text(value).toUpperCase();
+    return name.length <= SAP_REPORTED_BY_MAX && /^[\x21-\x7E]+$/.test(name) ? name : '';
+  }
+
+  // ค่าที่ระบบกรอกให้คนที่เปิด Noti (ปิดโปรแกรมทั้งระบบ = {}) · why = เหตุผลที่หาไม่ได้ (กล่องต้องกรอกเองบอกคน)
+  // reportedBy (sap-helper 21): ทุกคนที่มีชื่อในชีต Users (SAPReportedBy) ไม่ผูกกับโหมดมือถือ
+  // coding { group, code } (sap-helper 22): เฉพาะแอดมินในโหมดแจ้งซ่อม SAP จากมือถือ
   // codingRows = ชีต SapCoding (listSapCoding) · symptomCode/equipmentId ของงาน
   function sapAutoFill(user, job, codingRows, config) {
-    if (!sapPhoneUser(user, config)) return {};
+    if (!user || !helperOn(config)) return {};
     var out = { why: {} };
-    var name = text(user.SAPReportedBy).toUpperCase();
-    if (!name) out.why.reportedBy = '';
-    else if (name.length > SAP_REPORTED_BY_MAX || /\s/.test(name)) out.why.reportedBy = 'ชื่อในชีต Users (SAPReportedBy) ยาวเกิน 12 ตัวหรือมีช่องว่าง ระบบไม่กรอกให้';
+    var typed = text(user.SAPReportedBy);
+    var name = sapReportedByName(typed);
+    if (!typed) out.why.reportedBy = '';
+    else if (!name) out.why.reportedBy = 'ชื่อในชีต Users (SAPReportedBy) ยาวเกิน 12 ตัวหรือมีช่องว่าง ระบบไม่กรอกให้';
     else out.reportedBy = name;
+    if (!sapPhoneUser(user, config)) return out;
     var equipmentId = text(job.EquipmentID);
     if (equipmentId === NOT_MACHINE) {
       var m = /^(\S+)\s+(\S+)$/.exec(text((config || {}).SAP_CODING_NO_MACHINE));
@@ -1709,6 +1721,7 @@ var Core = (function () {
     isGuestJob: isGuestJob,
     guestPlace: guestPlace,
     sapAutoFill: sapAutoFill,
+    sapReportedByName: sapReportedByName,
     usableEmail: usableEmail,
     emailRequired: emailRequired,
     missingEmailWarning: missingEmailWarning,

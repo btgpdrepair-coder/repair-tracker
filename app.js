@@ -2210,6 +2210,23 @@
     main.appendChild(form);
   }
 
+  // ปุ่มปลดงานที่ติดคอม (ข้อ 4 · เจ้าของ 11 ธ.ค. 2026): ใช้เมื่อคอมดับหรือปิดโปรแกรมไปแล้วเท่านั้น
+  function releaseSapButton(me, job, nav) {
+    var box = el('div', '');
+    var error = el('p', 'error hidden');
+    var button = actionButton('small', 'คอมดับหรือปิดโปรแกรมไปแล้ว? ปลดงานนี้', function () {
+      if (!window.confirm('ปลดงาน ' + job.jobId + ' ออกจากคอม?\n\nใช้เมื่อคอมดับหรือปิดโปรแกรมไปแล้วเท่านั้น\n' +
+        'ตรวจใน SAP ก่อนว่ายังไม่มี Noti ของงานนี้ (ถ้ามีแล้ว ใส่เลข Noti เองในหน้านี้แทน)')) return;
+      sheetSubmit(button, 'กำลังปลด…', error, function () { return api('releaseSapLock', { jobId: job.jobId, checkedSap: true }); },
+        function (res) {
+          showJob(me, job.jobId, nav, res.data.cancelled ? 'ปลดงานแล้ว · งานแขกถูกยกเลิก' : 'ปลดงานแล้ว · กด "แจ้งซ่อม SAP อีกครั้ง" ได้');
+        });
+    });
+    box.appendChild(button);
+    box.appendChild(error);
+    return box;
+  }
+
   // ปุ่ม "แจ้งซ่อม SAP อีกครั้ง" ของแอดมิน: คอมที่ล็อกอิน SAP ด้วย User ของคุณรับไปกรอก IW21 อีกรอบ
   function resendSapButton(me, job, nav) {
     var box = el('div', '');
@@ -2265,6 +2282,8 @@
     if (data.sapPhone) card.appendChild(el('p', 'notice', data.sapPhone.message));
     // สั่งซ้ำ (เจ้าของ 9 ธ.ค. 2026): ครั้งก่อนออกจาก SAP โดยไม่ Save
     if (data.sapPhone && data.sapPhone.state === 'RESEND') card.appendChild(resendSapButton(me, job, nav));
+    // ข้อ 4 (เจ้าของ 11 ธ.ค. 2026): คอมดับหรือปิดโปรแกรมระหว่างรอ Save = แอดมินปลดงานเอง (ตรวจใน SAP ก่อน กัน Noti ซ้ำ)
+    if (data.sapPhone && data.sapPhone.canRelease) card.appendChild(releaseSapButton(me, job, nav));
     if (job.sapShortText) card.appendChild(row('ชื่องาน SAP', el('span', '', job.sapShortText)));
     if (job.cancelReason) card.appendChild(row('เหตุผลที่ยกเลิก', el('span', '', job.cancelReason)));
     if (job.closedWithoutNoti) card.appendChild(row('ปิดงาน', el('span', '', 'แก้เสร็จหน้างาน ไม่เปิด Noti')));

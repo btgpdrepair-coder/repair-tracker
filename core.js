@@ -1327,6 +1327,54 @@ var Core = (function () {
     return { ok: true, why: '', leakType: request.leakType };
   }
 
+  // ---------- แอดมินปิดงานบนมือถือ แล้วคอมปิด Noti ใน SAP เอง (sap-helper 31) ----------
+
+  // คอมรับคำสั่งไปแล้วไม่มีผลกลับมา (คอมดับ) ครบกี่นาทีถือว่าหลุด · แจกให้คอมได้กี่ครั้ง
+  // แจกซ้ำได้เพราะโปรแกรมอ่านสถานะใน SAP ก่อนกดเสมอ: ปิดไปแล้วจะไม่กดซ้ำ
+  var SAP_CLOSE_LOCK_MINUTES = 10;
+  var SAP_CLOSE_TRIES = 2;
+
+  // สวิตช์แยก (ค่าเริ่มต้นปิด) ซ้อนบนโหมดแจ้งซ่อม SAP จากมือถือ
+  function sapCloseOn(config) {
+    return sapPhoneOn(config) && configFlag(config, 'SAP_PHONE_CLOSE', false);
+  }
+
+  function sapCloseUser(user, config) {
+    return sapPhoneUser(user, config) && sapCloseOn(config);
+  }
+
+  // คนนี้ปิดงานนี้ตอนนี้ แล้วคอมจะปิด Noti ให้ไหม (มีเลข Noti และแท็บรอทำใน SAP เปิดใช้แล้ว)
+  function sapCloseWill(job, user, now, config) {
+    var from = sapTodoFrom(config);
+    return sapCloseUser(user, config) && Boolean(text(job.NotiNo)) && Boolean(from) && normalizeTime(now).slice(0, 10) >= from;
+  }
+
+  // คำสั่งปิด Noti ล่าสุดของงาน: NONE · WAITING (รอคอมรับ) · CLOSING (คอมรับแล้ว) · FAILED (คนทำเอง คอมไม่ทำซ้ำ) · DONE
+  // row = แถวผล (DONE/FAILED ที่คอมรายงาน) · มีคนกด "ทำใน SAP เองแล้ว" หรือไม่มีรายการรอทำใน SAP แล้ว = NONE
+  function sapCloseInfo(job, logs, now, config) {
+    var out = { state: 'NONE', request: null, row: null };
+    var at = -1;
+    (logs || []).forEach(function (l, i) { if (l.Action === 'SAP_CLOSE_REQUEST') at = i; });
+    if (at < 0) return out;
+    out.request = logs[at];
+    var after = logs.slice(at + 1);
+    var pick = function (actions) { return after.filter(function (l) { return actions.indexOf(l.Action) >= 0; }); };
+    var end = pick(SAP_TODO_END)[0];
+    if (end) {
+      if (end.Action === 'SAP_DONE') { out.state = 'DONE'; out.row = end; }
+      return out;
+    }
+    var todo = sapTodo(job, logs, config);
+    if (!todo || todo.command !== 'CLOSE') return out;
+    var failed = pick(['SAP_CLOSE_FAILED']).pop();
+    var locks = pick(['SAP_CLOSE_LOCK']);
+    var lock = locks[locks.length - 1];
+    if (failed) { out.state = 'FAILED'; out.row = failed; }
+    else if (lock && normalizeTime(now) < addHours(lock.At, SAP_CLOSE_LOCK_MINUTES / 60)) out.state = 'CLOSING';
+    else out.state = locks.length >= SAP_CLOSE_TRIES ? 'FAILED' : 'WAITING';
+    return out;
+  }
+
   // ---------- ป้าย QR ทดลองของแขก (sap-helper 24 · เจ้าของ 9 ธ.ค. 2026) ----------
 
   // หมายเหตุแถว CREATE ของงานแขก (ระบบเขียนเอง แขกพิมพ์ไม่ได้) = เครื่องหมายที่ใช้ยกเลิกอัตโนมัติ
@@ -1392,6 +1440,11 @@ var Core = (function () {
     return out;
   }
 
+  // คอมที่รับงานไป จากหมายเหตุของแถวล็อก (SAP_LOCK · SAP_CLOSE_LOCK)
+  function sapLockDevice(row) {
+    return (/คอม (PC-\d+)/.exec(String(row.Note || '')) || [])[1] || '';
+  }
+
   // สถานะล็อกของงานจากแถวประวัติของงานนั้น (เรียงตามลำดับที่จด) · now = เวลาตอนนี้ (YYYY-MM-DD HH:mm:ss)
   // NONE = เปิดได้ · LOCKED = มีคนกำลังเปิดอยู่ · MAYBE_OPENED = อาจเปิดไปแล้ว (หมดเวลา หรือหยุดหลังหน้าสร้าง Noti ขึ้น) ต้องยืนยันก่อนเปิดซ้ำ
   // timedOut = หมดเวลาแล้วแต่ยังไม่มีแถว SAP_TIMEOUT (ผู้เรียกจดให้) · deviceId = คอมที่ล็อก (จากหมายเหตุของแถวล็อก)
@@ -1416,7 +1469,7 @@ var Core = (function () {
       end: end,
       filled: filled,
       expiresAt: addHours(lock.At, String(lock.Note || '').indexOf(SAP_PHONE_LOCK) >= 0 ? SAP_PHONE_LOCK_HOURS : sapLockMinutes(config) / 60),
-      deviceId: (/คอม (PC-\d+)/.exec(String(lock.Note || '')) || [])[1] || '',
+      deviceId: sapLockDevice(lock),
       timedOut: false,
     };
     if (end) {
@@ -1822,6 +1875,11 @@ var Core = (function () {
     sapPhoneUser: sapPhoneUser,
     sapPhoneRequest: sapPhoneRequest,
     sapPhoneResend: sapPhoneResend,
+    sapLockDevice: sapLockDevice,
+    sapCloseOn: sapCloseOn,
+    sapCloseUser: sapCloseUser,
+    sapCloseWill: sapCloseWill,
+    sapCloseInfo: sapCloseInfo,
     GUEST_NOTE: GUEST_NOTE,
     GUEST_CANCEL_NOTE: GUEST_CANCEL_NOTE,
     GUEST_PER_HOUR: GUEST_PER_HOUR,

@@ -2015,6 +2015,10 @@
     // sap-helper 19: รอบตรวจสถานะของโปรแกรม (หมายเหตุบอกสถานะ เลข Noti และคอม)
     SAP_STATUS: 'สถานะใน SAP เปลี่ยน',
     SAP_DONE: 'ทำใน SAP แล้ว',
+    // sap-helper 31: แอดมินปิดงานบนมือถือ แล้วคอมปิด Noti เอง
+    SAP_CLOSE_REQUEST: 'สั่งคอมปิด Noti',
+    SAP_CLOSE_LOCK: 'คอมรับคำสั่งปิด Noti',
+    SAP_CLOSE_FAILED: 'คอมปิด Noti ไม่ได้',
   };
 
   // nav คือหน้าที่เปิดมา { label, go(notice) } ใช้ทำปุ่มย้อนกลับ (ไม่มีถ้าเปิดจากลิงก์ตรง)
@@ -2304,6 +2308,8 @@
     if (data.sapMismatch) card.appendChild(sapMismatchBox(job, data.sapMismatch));
     // sap-helper 22: คำสั่ง "แจ้งซ่อม SAP" จากมือถือ รอคอมรับ · คอมกรอกแล้วรอคนกด Save
     if (data.sapPhone) card.appendChild(el('p', 'notice', data.sapPhone.message));
+    // sap-helper 31: ผลของคอมที่ปิด Noti ใน SAP ให้
+    if (data.sapClose) card.appendChild(el('p', 'notice', data.sapClose.message));
     // สั่งซ้ำ (เจ้าของ 9 ธ.ค. 2026): ครั้งก่อนออกจาก SAP โดยไม่ Save
     if (data.sapPhone && data.sapPhone.state === 'RESEND') card.appendChild(resendSapButton(me, job, nav));
     // ข้อ 4 (เจ้าของ 11 ธ.ค. 2026): คอมดับหรือปิดโปรแกรมระหว่างรอ Save = แอดมินปลดงานเอง (ตรวจใน SAP ก่อน กัน Noti ซ้ำ)
@@ -2398,6 +2404,8 @@
     box.appendChild(label);
     var warn = el('small', 'field-error');
     box.appendChild(warn);
+    // sap-helper 31: แอดมินรู้ก่อนกดว่าคอมจะปิด Noti ใน SAP ให้
+    if (data.closeInSap) box.appendChild(el('small', 'muted', data.closeInSap));
     actions.appendChild(box);
     var close = actionButton('primary', 'ปิดงาน', function () {
       if (!tick.checked) { warn.textContent = 'ติ๊ก "ยืนยันว่าซ่อมเสร็จจริง" ก่อนปิดงาน'; return; }
@@ -2407,7 +2415,7 @@
       api('closeJob', { jobId: job.jobId, checked: true })
         .then(function (res) {
           if (!res.ok) { warn.textContent = res.error.message; close.disabled = false; close.textContent = 'ปิดงาน'; return; }
-          backToList(me, 'close', 'ปิดงาน ' + job.jobId + ' แล้ว');
+          backToList(me, 'close', 'ปิดงาน ' + job.jobId + ' แล้ว' + (res.data.sapClose ? ' · ' + res.data.sapClose.message : ''));
         })
         .catch(function () {
           warn.textContent = 'ส่งไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วกดอีกครั้ง';

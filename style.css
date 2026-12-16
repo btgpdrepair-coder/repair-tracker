@@ -225,6 +225,9 @@ details.card summary { cursor: pointer; min-height: 44px; display: flex; align-i
 }
 .field textarea:focus { outline: 2px solid var(--primary); }
 .hint { font-size: 13px; color: var(--muted); }
+/* sap-helper 25: ชื่องาน SAP = รหัสที่แก้ไม่ได้ + ช่องพิมพ์ส่วนท้าย */
+.prefixed { display: flex; align-items: center; gap: 8px; }
+.prefixed input { flex: 1; min-width: 0; }
 button.link { min-height: 44px; border: 0; background: none; color: var(--primary); font-weight: 600; text-decoration: underline; }
 .progress { display: flex; flex-direction: column; gap: 6px; }
 .progress-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }

@@ -1560,9 +1560,9 @@
         };
         notiGate();
       }
-      // sap-helper 22: แอดมิน + สวิตช์เปิด = ปุ่ม "แจ้งซ่อม SAP" (คอมกรอก IW21 ให้ คนกด Save ที่คอม) · งานรั่วเลือกชนิดก่อน
-      if (options.sapPhone && draft.symptomCode === 'LEAK') {
-        var leakBody = group(form, 'leakType', options.guest ? 'รั่วอะไร *' : 'รั่วอะไร (ใช้ตอนกด "แจ้งซ่อม SAP")');
+      // sap-helper 22: แอดมิน + สวิตช์เปิด = ปุ่ม "แจ้งซ่อม SAP" ไปหน้าสรุป (sap-helper 25 · คำถามงานรั่วอยู่หน้านั้น) · แขกไม่มีหน้าสรุป จึงถามที่นี่
+      if (options.guest && options.sapPhone && draft.symptomCode === 'LEAK') {
+        var leakBody = group(form, 'leakType', 'รั่วอะไร *');
         var leakRow = el('div', 'chips');
         options.sapPhone.leakTypes.forEach(function (t) {
           var chip = el('button', 'chip', t.label);
@@ -1576,7 +1576,7 @@
       if (options.guest) {
         form.appendChild(el('p', 'muted', 'กดส่งแล้ว คอมของแอดมินจะเปิดหน้า SAP และกรอกให้ดู (ไม่บันทึกจริง)'));
       } else if (options.sapPhone) {
-        form.appendChild(el('p', 'muted', '"แจ้งซ่อม SAP" = คอมที่ล็อกอิน SAP ด้วย User ของคุณกรอก Noti ให้ แล้วคุณกด Enter และ Save ที่คอมเอง'));
+        form.appendChild(el('p', 'muted', '"แจ้งซ่อม SAP" = ส่งงาน แล้วไปหน้าสรุปให้ตรวจและยืนยันส่งเข้า SAP'));
       }
     }
 
@@ -1596,10 +1596,6 @@
       toSap.type = 'button';
       toSap.addEventListener('click', function () {
         var result = check();
-        if (draft.symptomCode === 'LEAK' && !draft.leakType) {
-          result.fields.leakType = 'เลือกว่ารั่วอะไรก่อน';
-          result.ok = false;
-        }
         if (!result.ok && goToFirstError(result.fields)) return;
         if (!result.ok) { showFieldErrors(form, pickFields(result.fields, stepFields[4])); return; }
         sendJob(me, options, draft, toSap, formError, true);
@@ -1780,15 +1776,17 @@
       notiNo: options.noti ? (notiBlocked(options, draft) ? '' : draft.notiNo) : undefined,
       sapShortText: options.noti ? (notiBlocked(options, draft) ? '' : draft.sapShortText) : undefined,
       sendToSap: toSap ? true : undefined,
-      leakType: (toSap || guest) && draft.symptomCode === 'LEAK' ? draft.leakType : undefined,
+      leakType: guest && draft.symptomCode === 'LEAK' ? draft.leakType : undefined,
     })
       .then(function (res) {
         if (res.ok && guest) return showGuestSent(me, res.data);
         if (res.ok) {
           clearDraft(me);
           sendConfirmMessage(res.data.jobId);
-          showJobSent(me, res.data);
-          return;
+          if (!toSap) return showJobSent(me, res.data);
+          var jobId = res.data.jobId;
+          return showSapSummary(me, jobId, { label: '‹ รายละเอียดงาน', go: function (n) { showJob(me, jobId, undefined, n); } },
+            'ส่งงาน ' + jobId + ' แล้ว · ยังไม่เข้า SAP ตรวจข้อมูลแล้วกดยืนยันด้านล่าง');
         }
         var fields = res.error.details && res.error.details.fields;
         if (fields && fields.leakType) showFieldErrors(document.querySelector('form'), { leakType: fields.leakType });
@@ -1828,8 +1826,7 @@
     card.appendChild(el('p', 'muted', 'เลขงาน'));
     card.appendChild(el('p', 'job-id', job.jobId));
     card.appendChild(el('p', '', job.title));
-    card.appendChild(el('p', 'notice', job.sapRequested ? 'ส่งให้คอมเปิด Noti แล้ว: คอมที่ล็อกอิน SAP ด้วย User ของคุณจะกรอกให้ภายในประมาณ 1 นาที แล้วคุณกด Enter และ Save ที่คอม · เลข Noti ขึ้นในงานเองหลังกด Save'
-      : job.status === 'IN_REPAIR' ? 'เปิด Noti แล้ว งานเข้าคิวรอซ่อมของช่างทันที'
+    card.appendChild(el('p', 'notice', job.status === 'IN_REPAIR' ? 'เปิด Noti แล้ว งานเข้าคิวรอซ่อมของช่างทันที'
       : 'หัวหน้ากะแผนก' + job.department + ' จะเปิด Noti ใน SAP ให้'));
     var close = el('button', 'primary', 'กลับไปที่แชท');
     close.addEventListener('click', function () { liff.closeWindow(); });
@@ -1984,8 +1981,8 @@
   // ชื่อการกระทำในประวัติ (Action ในชีต StatusLog ตาม SPEC)
   var ACTION_LABEL = {
     CREATE: 'แจ้งงาน',
-    // sap-helper 22: แอดมินกด "แจ้งซ่อม SAP" ตอนแจ้งงาน
-    SAP_REQUEST: 'สั่งเปิด Noti จากมือถือ',
+    // sap-helper 25: แอดมินกดยืนยันบนหน้าสรุป (งานแขกและแถวก่อนใบ 25 = สั่งตอนแจ้งงาน)
+    SAP_REQUEST: 'ส่งเข้า SAP จากมือถือ',
     EDIT: 'แก้ไขงาน',
     ADD_NOTI: 'เปิด Noti',
     CANCEL: 'ยกเลิกงาน',
@@ -2253,36 +2250,6 @@
     return box;
   }
 
-  // ปุ่ม "แจ้งซ่อม SAP อีกครั้ง" ของแอดมิน: คอมที่ล็อกอิน SAP ด้วย User ของคุณรับไปกรอก IW21 อีกรอบ
-  function resendSapButton(me, job, nav) {
-    var box = el('div', '');
-    var button = el('button', 'primary wide', 'แจ้งซ่อม SAP อีกครั้ง');
-    button.type = 'button';
-    var error = el('p', 'error hidden');
-    button.addEventListener('click', function () {
-      button.disabled = true;
-      button.textContent = 'กำลังส่ง…';
-      error.classList.add('hidden');
-      api('resendSap', { jobId: job.jobId })
-        .then(function (res) {
-          if (res.ok) return showJob(me, job.jobId, nav, 'ส่งให้คอมเปิด Noti อีกครั้งแล้ว');
-          error.textContent = res.error.message;
-          error.classList.remove('hidden');
-          button.disabled = false;
-          button.textContent = 'แจ้งซ่อม SAP อีกครั้ง';
-        })
-        .catch(function () {
-          error.textContent = 'ส่งไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วกดอีกครั้ง';
-          error.classList.remove('hidden');
-          button.disabled = false;
-          button.textContent = 'แจ้งซ่อม SAP อีกครั้ง';
-        });
-    });
-    box.appendChild(button);
-    box.appendChild(error);
-    return box;
-  }
-
   function renderJob(me, data, nav, notice) {
     var job = data.job;
     var main = screen('รายละเอียดงาน');
@@ -2310,8 +2277,9 @@
     if (data.sapPhone) card.appendChild(el('p', 'notice', data.sapPhone.message));
     // sap-helper 31: ผลของคอมที่ปิด Noti ใน SAP ให้
     if (data.sapClose) card.appendChild(el('p', 'notice', data.sapClose.message));
-    // สั่งซ้ำ (เจ้าของ 9 ธ.ค. 2026): ครั้งก่อนออกจาก SAP โดยไม่ Save
-    if (data.sapPhone && data.sapPhone.state === 'RESEND') card.appendChild(resendSapButton(me, job, nav));
+    // สั่งซ้ำ (เจ้าของ 9 ธ.ค. 2026): ครั้งก่อนออกจาก SAP โดยไม่ Save · ผ่านหน้าสรุปเหมือนครั้งแรก (sap-helper 25)
+    var resend = Boolean(data.sapPhone) && data.sapPhone.state === 'RESEND';
+    if (resend) card.appendChild(actionButton('primary wide', 'แจ้งซ่อม SAP อีกครั้ง', function () { showSapSummary(me, job.jobId, self); }));
     // ข้อ 4 (เจ้าของ 11 ธ.ค. 2026): คอมดับหรือปิดโปรแกรมระหว่างรอ Save = แอดมินปลดงานเอง (ตรวจใน SAP ก่อน กัน Noti ซ้ำ)
     if (data.sapPhone && data.sapPhone.canRelease) card.appendChild(releaseSapButton(me, job, nav));
     if (job.sapShortText) card.appendChild(row('ชื่องาน SAP', el('span', '', job.sapShortText)));
@@ -2368,8 +2336,12 @@
       actions.appendChild(actionButton('', 'แก้ไข' + (data.edit.hoursLeft ? ' (เหลือ ' + data.edit.hoursLeft + ' ชม.)' : ''),
         function () { showEditJob(me, data, self); }));
     }
+    // sap-helper 25: แอดมิน (สวิตช์มือถือเปิด) เปิด Noti ผ่านหน้าสรุป · ระหว่างรอคอมหรือคอมกำลังเปิดเหลือแค่ใส่เลขเอง
+    if (a.sapSend || data.sapPhone) {
+      if (a.sapSend && !resend) actions.appendChild(actionButton('primary', 'เปิด Noti', function () { showSapSummary(me, job.jobId, self); }));
+      if (a.addNoti) actions.appendChild(actionButton('link', 'ใส่เลข Noti เอง (เปิดใน SAP แล้ว)', function () { showNotiForm(me, data, self); }));
     // app-simplify 02: แผนกที่ใช้โปรแกรมบนคอม เปิด Noti ที่คอมกลาง · ใส่เลขเองเป็นทางสำรอง
-    if (a.addNoti && data.helper) {
+    } else if (a.addNoti && data.helper) {
       actions.appendChild(el('p', 'notice', 'งานนี้อยู่ในคิวของโปรแกรม "เปิด Noti" บนคอมกลาง'));
       actions.appendChild(actionButton('link', 'ใส่เลข Noti เอง (ใช้เมื่อโปรแกรมบนคอมใช้ไม่ได้)', function () { showNotiForm(me, data, self); }));
     } else if (a.addNoti) {
@@ -2583,6 +2555,130 @@
     if (fields) showFieldErrors(form, fields);
   }
 
+  // ---------- หน้าสรุปก่อนส่งเข้า SAP (sap-helper 25) ----------
+
+  // ทุกช่องที่จะลง SAP + คำถามที่เดิมถามในกล่องบนคอม · แก้ได้แค่ชื่องานหลังรหัส ช่องอื่นแก้ที่ต้นทาง (แก้ไขงาน · ประเมิน)
+  // answers = คำตอบที่เลือกไว้ก่อนไปหน้าแก้ไขหรือประเมิน กลับมาแล้วไม่หาย
+  function showSapSummary(me, jobId, nav, notice, answers) {
+    loading('ตรวจก่อนส่งเข้า SAP');
+    api('sapPreview', { jobId: jobId })
+      .then(function (res) {
+        if (!res.ok) return showError(res.error.message);
+        renderSapSummary(me, res.data, nav, notice, answers || {});
+      })
+      .catch(function () { showError('โหลดหน้าสรุปไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
+  }
+
+  function renderSapSummary(me, data, nav, notice, kept) {
+    var main = screen('ตรวจก่อนส่งเข้า SAP');
+    backButton(main, nav);
+    if (notice) main.appendChild(el('p', 'success', notice));
+    var keep = function (key) { return kept[key] === undefined ? data[key] : kept[key]; };
+    var answers = {
+      notiType: keep('notiType'), breakdown: keep('breakdown'), leakType: keep('leakType'),
+      shortTail: kept.shortTail === undefined ? data.shortText.tail : kept.shortTail,
+    };
+    var form = el('form', 'card');
+    form.noValidate = true;
+    var head = el('div', 'job-head');
+    head.appendChild(el('strong', '', data.title));
+    head.appendChild(el('small', 'muted', data.jobId));
+    form.appendChild(head);
+
+    var prefix = el('span', 'mono', '');
+    var showPrefix = function () {
+      var picked = data.notiTypes.filter(function (t) { return t.code === answers.notiType; })
+        .concat(data.leakTypes.filter(function (t) { return t.code === answers.leakType; }))[0];
+      prefix.textContent = picked ? picked.prefix : data.shortText.prefix;
+    };
+    if (data.notiTypes.length) {
+      var typeBody = group(form, 'notiType', 'ประเภท Noti *');
+      typeBody.appendChild(chipGroup(data.notiTypes.map(function (t) { return t.code; }), { AR: 'AR ซ่อมทั่วไป', BM: 'BM เครื่องเสีย' }, answers.notiType, function (code) {
+        answers.notiType = code;
+        stopBox.classList.toggle('hidden', code !== 'BM');
+        showPrefix();
+      }));
+      var stopBody = group(form, 'breakdown', 'เครื่องหยุดไหม *');
+      var stopBox = stopBody.parentNode;
+      stopBox.classList.toggle('hidden', answers.notiType !== 'BM');
+      stopBody.appendChild(chipGroup(['YES', 'NO'], { YES: 'หยุด', NO: 'ไม่หยุด' },
+        answers.breakdown === true ? 'YES' : answers.breakdown === false ? 'NO' : '', function (code) { answers.breakdown = code === 'YES'; }));
+    }
+    if (data.leakTypes.length) {
+      var leakLabels = {};
+      data.leakTypes.forEach(function (t) { leakLabels[t.code] = t.label; });
+      group(form, 'leakType', 'รั่วอะไร *').appendChild(chipGroup(Object.keys(leakLabels), leakLabels, answers.leakType, function (code) {
+        answers.leakType = code;
+        showPrefix();
+      }));
+    }
+
+    // ชื่องาน: รหัสระบบเป็นคนใส่ แก้ได้เฉพาะส่วนท้าย
+    var name = field(form, 'shortTail', 'ชื่องาน SAP (แก้ได้เฉพาะหลังรหัส)', input('text', ''));
+    name.maxLength = data.shortText.max;
+    name.value = answers.shortTail;
+    var line = el('div', 'prefixed');
+    name.parentNode.insertBefore(line, name);
+    line.appendChild(prefix);
+    line.appendChild(name);
+    showPrefix();
+    var counter = el('small', 'hint', '');
+    var count = function () {
+      counter.textContent = name.value.length + '/' + data.shortText.max + ' ตัวอักษร' + (data.shortText.typed ? ' · อาการพิมพ์เอง ตรวจชื่องานก่อนส่ง' : '');
+    };
+    line.parentNode.insertBefore(counter, line.nextSibling);
+    name.addEventListener('input', function () { answers.shortTail = name.value; count(); });
+    count();
+
+    // ไปแก้ที่ต้นทางแล้วกลับมาหน้านี้ · แก้ข้อมูลงาน = ร่างชื่องานใหม่ · ประเมิน = ชื่องานที่พิมพ์ไว้ยังอยู่
+    var leaveTo = function (open, keepName) {
+      var back = Object.assign({}, answers);
+      if (!keepName || back.shortTail === data.shortText.tail) delete back.shortTail;
+      var here = { label: '‹ ตรวจก่อนส่งเข้า SAP', go: function (n) { showSapSummary(me, data.jobId, nav, n, back); } };
+      loading('ตรวจก่อนส่งเข้า SAP');
+      api('jobDetail', { jobId: data.jobId })
+        .then(function (res) {
+          if (!res.ok) return showError(res.error.message);
+          open(me, res.data, here);
+        })
+        .catch(function () { showError('โหลดงานไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
+    };
+
+    data.rows.forEach(function (r) {
+      form.appendChild(row(r.label, el('span', '', r.value)));
+      if (r.key === 'PRIORITY' && data.assessNote) form.appendChild(el('p', 'notice', data.assessNote));
+    });
+    var tools = el('div', 'toolbar');
+    var unassessed = Boolean(data.assessNote) || data.reasons.some(function (r) { return r.key === 'ASSESS'; });
+    if (data.assess) tools.appendChild(actionButton('small', unassessed ? 'ประเมิน' : 'แก้ผลประเมิน', function () { leaveTo(openAssess, true); }));
+    if (data.edit) tools.appendChild(actionButton('small', 'แก้ไขงาน', function () { leaveTo(showEditJob, false); }));
+    if (tools.childNodes.length) form.appendChild(tools);
+
+    if (!data.ready) {
+      var why = el('div', 'notice');
+      why.appendChild(el('strong', '', 'ยังส่งเข้า SAP ไม่ได้'));
+      data.reasons.forEach(function (r) { why.appendChild(el('div', '', '• ' + r.text)); });
+      form.appendChild(why);
+    }
+    var error = el('p', 'error hidden');
+    form.appendChild(error);
+    var send = el('button', 'primary', 'ยืนยันส่งเข้า SAP');
+    send.type = 'submit';
+    send.disabled = !data.ready;
+    form.appendChild(send);
+    form.appendChild(el('small', 'muted', 'ยืนยันแล้ว คอมที่ล็อกอิน SAP ด้วย User ของคุณกรอกให้ แล้วคุณกด Enter และ Save ที่คอม'));
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var check = Core.validateSapConfirm(answers, data);
+      showFieldErrors(form, check.fields);
+      // ปุ่มอยู่ล่างสุด คำถามอยู่บนสุด: เลื่อนไปหาข้อที่ยังไม่ตอบ ไม่งั้นดูเหมือนกดแล้วไม่เกิดอะไร
+      if (!check.ok) return form.querySelector('.invalid').scrollIntoView({ block: 'center' });
+      sheetSubmit(send, 'กำลังส่ง…', error, function () { return api('sapConfirm', Object.assign({ jobId: data.jobId }, answers)); },
+        function () { nav.go('ยืนยันส่งเข้า SAP แล้ว · รอคอมรับงาน'); });
+    });
+    main.appendChild(form);
+  }
+
   // ---------- เปิด Noti (ใบงาน 10) ----------
 
   // เปิดฟอร์มกรอกเลข Noti จากคิว (โหลดรายละเอียดงานก่อน) ถ้างานนี้กรอกไม่ได้แล้ว แสดงรายละเอียดแทน
@@ -2591,7 +2687,8 @@
     api('jobDetail', { jobId: jobId })
       .then(function (res) {
         if (!res.ok) return showError(res.error.message);
-        if (res.data.noti) showNotiForm(me, res.data, nav, notice);
+        // sap-helper 25: แอดมินที่ส่งเข้า SAP จากมือถือได้ ไปหน้ารายละเอียด (ปุ่มเปิด Noti = หน้าสรุป · ใส่เลขเองเป็นทางสำรอง)
+        if (res.data.noti && !res.data.actions.sapSend) showNotiForm(me, res.data, nav, notice);
         else renderJob(me, res.data, nav, notice);
       })
       .catch(function () { showError('โหลดงานไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่'); });
@@ -2920,23 +3017,25 @@
       if (a.by) item.appendChild(el('small', 'muted', a.by + (a.proxy ? ' · ประเมินแทน ' + a.label : '') + ' · ' + shortTime(a.at)));
       if (a.canAssess && !both) {
         item.appendChild(actionButton(a.level ? 'small' : 'primary small', a.level ? 'เปลี่ยนระดับ' : 'ประเมิน',
-          function () { (a.code === 'SAFETY' ? showHazardAssess : showAssess)(me, data, a, self); }));
+          function () { openAssess(me, data, self); }));
       }
       card.appendChild(item);
     });
     if (both) {
       var done = list.every(function (a) { return a.level; });
       card.appendChild(actionButton(done ? 'small' : 'primary small', done ? 'เปลี่ยนระดับ' : 'ประเมิน',
-        function () { showBothAssess(me, data, self); }));
+        function () { openAssess(me, data, self); }));
     }
     if (info.deadline) {
       card.appendChild(el('small', info.late ? 'field-error' : 'muted', 'ต้องแก้ภายใน ' + shortTime(info.deadline) + (info.late ? ' (เลยกำหนดแล้ว)' : '')));
     }
     // sap-helper 10: ประเมินครบก่อนเปิด Noti · ยังไม่ครบ = ไม่มีปุ่มเปิด Noti จึงบอกว่ารอใคร
-    if (data.notiGate && data.notiGate.error) card.appendChild(el('p', 'field-error', data.notiGate.error));
-    else if (data.notiGate) card.appendChild(el('p', data.notiGate.ready ? 'muted' : 'notice', data.notiGate.message));
+    // sap-helper 25: ทางมือถือไม่รอประเมินครบ (หน้าสรุปบอกเอง) ข้อความนี้จะขัดกับปุ่มเปิด Noti
+    var gateNote = !(data.actions || {}).sapSend;
+    if (gateNote && data.notiGate && data.notiGate.error) card.appendChild(el('p', 'field-error', data.notiGate.error));
+    else if (gateNote && data.notiGate) card.appendChild(el('p', data.notiGate.ready ? 'muted' : 'notice', data.notiGate.message));
     // app-simplify 02: สถานะการประเมิน (ประเมินครบแล้ว · รอใคร) เมื่อกติกาประเมินก่อนเปิด Noti ยังไม่ใช้กับงานนี้
-    else if (data.assessState) card.appendChild(el('p', data.assessState.done ? 'muted' : 'notice', data.assessState.message));
+    else if (gateNote && data.assessState) card.appendChild(el('p', data.assessState.done ? 'muted' : 'notice', data.assessState.message));
     if (info.canAdd.length) {
       var add = el('div', 'chips');
       info.canAdd.forEach(function (code) {
@@ -2959,6 +3058,14 @@
       card.appendChild(add);
     }
     return card;
+  }
+
+  // เปิดฟอร์มประเมินตามสิทธิ์ของผู้ใช้: ประเมินได้ทั้งสองช่อง = หน้าสองช่อง · ช่องเดียว = ฟอร์มของช่องนั้น
+  function openAssess(me, data, nav) {
+    var mine = data.impact.assessments.filter(function (a) { return a.canAssess; });
+    if (mine.length > 1) return showBothAssess(me, data, nav);
+    if (!mine.length) return nav.go();
+    (mine[0].code === 'SAFETY' ? showHazardAssess : showAssess)(me, data, mine[0], nav);
   }
 
   // ฟอร์มประเมินความเร่งด่วนในฐานะหัวหน้าแผนก: 4 ระดับ + หมายเหตุ (ไม่บังคับ) · จป ใช้ showHazardAssess (sap-helper 09)

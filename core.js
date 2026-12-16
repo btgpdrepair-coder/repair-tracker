@@ -748,6 +748,20 @@ var Core = (function () {
     };
   }
 
+  // sap-helper 25 (เจ้าของ 15 ธ.ค. 2026): ด่านประเมินของทางมือถือ ใช้แทน notiGate · ไม่ขึ้นกับ ASSESS_BEFORE_NOTI_FROM
+  // รอเฉพาะงานที่ติ๊กความปลอดภัยแล้วยังไม่มีระดับอันตราย · งานอื่นส่งได้เลย (ไม่ประเมิน = Priority Medium)
+  function sapPhoneGate(info) {
+    var wait = info.pending.indexOf('SAFETY') >= 0;
+    return { ready: !wait, message: wait ? 'รอประเมินระดับอันตราย' : '' };
+  }
+
+  // ผลของการยังไม่ประเมินความเร่งด่วน (ข้อความใต้ Priority บนหน้าสรุป) · '' = ประเมินครบหรือไม่ต้องประเมิน
+  function sapUnassessedNote(info, priority) {
+    if (!info.pending.length) return '';
+    return (info.level ? 'หัวหน้าแผนกยังไม่ประเมิน จะส่งเป็น ' + priority + ' ตามระดับอันตราย' : 'ยังไม่ประเมิน จะส่งเป็น ' + priority) +
+      ' ประเมินทีหลังไม่แก้ใน SAP ให้';
+  }
+
   // คำสั้นของผู้ประเมินที่ค้าง ใช้ในรายการงานที่ต้องทำ ("รอ จป" · "รอหัวหน้าแผนก และ จป")
   var WAIT_SHORT = { DEPT: 'หัวหน้าแผนก', SAFETY: 'จป' };
   function waitingShort(waiting) {
@@ -989,6 +1003,7 @@ var Core = (function () {
   // ร่างข้อมูล Noti จากงานตามตารางมาตรฐานชื่องานของโรงงาน (sap-helper 11) ให้หัวหน้ากะตรวจแล้วคัดลอกไป SAP
   // opts: { impacts (รหัสผลกระทบ ไม่รวม NONE), reporterRole, leakType, locationCode, equipmentId, notiType, config, today,
   //         level, deadline, foundFrom (จาก impactInfo หลังประเมิน), reporterEmail, openerEmail }
+  //   shortTail = ชื่องานหลังรหัสที่คนยืนยันบนหน้าสรุป (sap-helper 25) · ไม่ส่งระบบร่างให้
   //   locationCode/equipmentId ส่งมาเมื่อหัวหน้ากะเปลี่ยน ไม่ส่งใช้ของงาน · today = วันเปิด Noti (YYYY-MM-DD) ใช้นับ Required End เมื่อไม่มีกำหนดแก้
   //   ตัวเลือกประเภทมีเฉพาะงานเครื่องจักรที่พบจากงานทั่วไป: เริ่ม AR เปลี่ยนเป็น BM ได้ (opts.notiType) · งานอื่นระบบเลือกเอง
   //   Requester E-Mail = อีเมลผู้แจ้ง → อีเมลคนที่เปิด Noti (หัวหน้ากะ) → ว่าง · Reported By และ Coding ไม่ร่าง คนเปิด Noti กรอกใน SAP เอง (เจ้าของ 20 พ.ย. 2026)
@@ -1015,7 +1030,9 @@ var Core = (function () {
     if (leak) unsure.push('LEAK');
     else if (notMachine) { if (!se) unsure.push('NOT_MACHINE'); }
     else if (!equipmentId) unsure.push('NO_EQUIPMENT');
-    if (text(job.SymptomCode) === OTHER) unsure.push('SYMPTOM_OTHER');
+    // sap-helper 25: คนเห็นและยืนยันชื่องานบนหน้าสรุปแล้ว (shortTail) ใช้ตามนั้น ไม่ถือว่าไม่แน่ใจ
+    var shortTail = text(opts.shortTail);
+    if (text(job.SymptomCode) === OTHER && !shortTail) unsure.push('SYMPTOM_OTHER');
     var location = text(opts.locationCode !== undefined ? opts.locationCode : job.AreaCode);
     if (!/^[A-Z0-9]+-[A-Z0-9]/.test(location)) {
       location = '';
@@ -1034,7 +1051,7 @@ var Core = (function () {
       requiredEndFrom: requiredEnd ? 'DEADLINE' : 'DEFAULT',
       requiredEndDays: endDays,
       requesterEmail: usableEmail(opts.reporterEmail) || usableEmail(opts.openerEmail),
-      shortText: code + sapName(job, max - code.length),
+      shortText: code + (shortTail || sapName(job, max - code.length)),
       location: location,
       equipmentId: notMachine ? '' : equipmentId,
       description: [text(job.Detail), text(job.LocationDetail) ? 'ตรงไหน: ' + text(job.LocationDetail) : '', 'จากระบบแจ้งซ่อม ' + job.JobID]
@@ -1129,29 +1146,89 @@ var Core = (function () {
     return out;
   }
 
+  // ช่องที่ระบบกรอกให้ไม่ได้ (ใช้ร่วมกัน: กล่องต้องกรอกเองบนคอม iw21Manual · เหตุผลบนหน้าสรุป sapReady)
+  function sapMissing(draft, extra) {
+    extra = extra || {};
+    var unsure = function (code) { return draft.unsure.indexOf(code) >= 0; };
+    return [
+      ['REPORTED_BY', !extra.reportedBy],
+      ['CODING', !extra.coding],
+      ['EQUIPMENT', unsure('NO_EQUIPMENT')],
+      ['FUNC_LOC', unsure('NO_LOCATION')],
+      ['SHORT_TEXT', unsure('SYMPTOM_OTHER')],
+      ['REQUESTER_EMAIL', !draft.requesterEmail],
+    ].filter(function (m) { return m[1]; }).map(function (m) { return m[0]; });
+  }
+
+  // sap-helper 25: เหตุผลที่ส่งเข้า SAP จากมือถือยังไม่ได้ [{ key, text }] · ว่าง = ส่งได้
+  function sapReady(draft, extra) {
+    var why = (extra || {}).why || {};
+    var missing = sapMissing(draft, extra);
+    var out = [];
+    missing.forEach(function (key) {
+      if (key === 'REPORTED_BY') {
+        out.push({ key: key, text: why.reportedBy || 'ไม่มีชื่อ Reported By ของคุณ ให้แอดมินใส่ในชีต Users (SAPReportedBy) ก่อน' });
+      } else if (key === 'CODING') {
+        // ไม่ได้เลือกเครื่อง = เหตุเดียวกับ EQUIPMENT ข้างล่าง ไม่บอกซ้ำ
+        if (missing.indexOf('EQUIPMENT') < 0) out.push({ key: key, text: 'ไม่มีรหัส Coding: ' + (why.coding || 'ระบบหารหัสไม่ได้') + (text((why.coding || '')).indexOf('ไม่ได้เลือกเครื่อง') >= 0 ? '' : ' · เปิดจากคิวในโปรแกรมบนคอมแทน') });
+      } else if (key === 'EQUIPMENT') {
+        out.push({ key: key, text: 'งานนี้ไม่ได้เลือกเครื่องจากรายการ' });
+      } else if (key === 'FUNC_LOC') {
+        out.push({ key: key, text: 'งานนี้ยังไม่มีตำแหน่ง SAP' });
+      } else if (key === 'SHORT_TEXT') {
+        out.push({ key: key, text: 'อาการพิมพ์เอง ต้องพิมพ์ชื่องานก่อน' });
+      } else {
+        out.push({ key: key, text: 'ไม่มีอีเมลของผู้แจ้งและของคุณ (Requester E-mail) · เปิดจากคิวในโปรแกรมบนคอมแทน' });
+      }
+    });
+    return out;
+  }
+
+  // sap-helper 25: แถวอ่านอย่างเดียวบนหน้าสรุป มาจากช่องชุดเดียวกับที่คอมจะกรอก (iw21Fields)
+  // ประเภทที่ให้คนเลือกและ Short text ไม่อยู่ในนี้ (หน้าสรุปมีช่องของตัวเอง) · names = { location, equipment } ชื่อของรหัส
+  function sapSummaryRows(draft, extra, names) {
+    var v = {};
+    iw21Fields(draft, false, extra).forEach(function (f) { v[f.key] = f.value; });
+    var named = function (code, name) { return code ? [code, text(name)].filter(Boolean).join(' ') : ''; };
+    var out = [];
+    function add(key, value) { out.push({ key: key, label: IW21_FIELD_LABEL[key], value: value || 'ยังไม่มี' }); }
+    if (!draft.notiTypeChoices.length) add('NOTI_TYPE', v.NOTI_TYPE);
+    add('FUNC_LOC', named(v.FUNC_LOC, names.location));
+    add('EQUIPMENT', named(v.EQUIPMENT, names.equipment) || (names.notMachine ? 'ไม่ใช่เครื่องจักร (เว้นว่าง)' : ''));
+    add('PRIORITY', v.PRIORITY && draft.priority);
+    add('REQUIRED_END_DATE', [v.REQUIRED_END_DATE, v.REQUIRED_END_TIME].filter(Boolean).join(' '));
+    add('REPORTED_BY', v.REPORTED_BY);
+    add('CODING', [v.CODING_GROUP, v.CODING_CODE].filter(Boolean).join(' '));
+    add('REQUESTER_EMAIL', v.REQUESTER_EMAIL);
+    add('DESCRIPTION', v.DESCRIPTION);
+    return out;
+  }
+
   // ช่องที่คนต้องเติมเองในจอ SAP ก่อนกด Save (กล่อง [เปิด] ในโปรแกรม · สเปกข้อ 36)
   // งานรั่วไม่อยู่ในนี้: กล่องให้เลือกชนิดก่อนเริ่มกรอก
   // extra (sap-helper 22): ช่องที่ระบบกรอกให้ไม่อยู่ในกล่อง · ช่องที่หาไม่ได้บอกเหตุผล (extra.why)
   function iw21Manual(draft, extra) {
     extra = extra || {};
     var why = extra.why || {};
+    var missing = sapMissing(draft, extra);
+    var lacks = function (key) { return missing.indexOf(key) >= 0; };
     var out = [];
-    if (extra.reportedBy) {
+    if (!lacks('REPORTED_BY')) {
       // sap-helper 21: ชื่อมาจากชีต Users (จำจากการ Save ครั้งก่อน) คนเห็นจอก่อน Save ให้ตรวจ
       out.push('Reported By: ระบบกรอก ' + extra.reportedBy + ' ให้แล้ว ตรวจว่าเป็นชื่อคุณ');
     } else {
       out.push(why.reportedBy ? 'Reported By: ' + why.reportedBy + ' ใส่ชื่อของคุณแบบ EN.ชื่อ เอง (SAP บังคับ)'
         : 'Reported By: ใส่ชื่อของคุณ (คนเปิด Noti) แบบ EN.ชื่อ (SAP บังคับ ระบบไม่กรอกให้)');
     }
-    if (!extra.coding) {
+    if (lacks('CODING')) {
       out.push(why.coding ? 'Coding: ' + why.coding + ' เลือกอาการจากรายการของ SAP เอง (SAP บังคับ)'
         : 'Coding: เลือกอาการจากรายการของ SAP (SAP บังคับ ระบบไม่กรอกให้)');
     }
-    if (draft.unsure.indexOf('NO_EQUIPMENT') >= 0) out.push('Equipment: ผู้แจ้งไม่ได้เลือกเครื่องจากรายการ ใส่เองถ้ามี');
-    if (draft.unsure.indexOf('NO_LOCATION') >= 0) out.push('Functional loc.: งานนี้ยังไม่มีตำแหน่ง SAP ใส่เอง');
-    if (draft.unsure.indexOf('SYMPTOM_OTHER') >= 0) out.push('Short text: อาการพิมพ์เอง ระบบเว้นว่างไว้ พิมพ์เอง (ร่าง: ' + draft.shortText + ')');
+    if (lacks('EQUIPMENT')) out.push('Equipment: ผู้แจ้งไม่ได้เลือกเครื่องจากรายการ ใส่เองถ้ามี');
+    if (lacks('FUNC_LOC')) out.push('Functional loc.: งานนี้ยังไม่มีตำแหน่ง SAP ใส่เอง');
+    if (lacks('SHORT_TEXT')) out.push('Short text: อาการพิมพ์เอง ระบบเว้นว่างไว้ พิมพ์เอง (ร่าง: ' + draft.shortText + ')');
     if (draft.unsure.indexOf('NOT_MACHINE') >= 0) out.push('Short text: งานอาคาร/สถานที่ ตรวจรหัส ' + draft.code);
-    if (!draft.requesterEmail) out.push('Requester E-mail: ไม่มีอีเมลผู้แจ้งและของคุณ ใส่เอง (SAP บังคับ)');
+    if (lacks('REQUESTER_EMAIL')) out.push('Requester E-mail: ไม่มีอีเมลผู้แจ้งและของคุณ ใส่เอง (SAP บังคับ)');
     // SAP จริง 1 ธ.ค. 2026: ใส่ Reported By แล้วกด Enter SAP เติม Planner Group · Main WorkCtr · ชื่อเครื่องเองจาก Functional loc.
     // โปรแกรมไม่กด Enter ให้: Reported By ยังว่าง SAP จะหยุดที่ช่องบังคับและล็อกช่องอื่นเป็นสีเทา
     out.push('กรอกครบแล้วกด Enter ก่อน: SAP เติม Planner Group และ Main WorkCtr เอง แล้วค่อยกด Save');
@@ -1273,9 +1350,12 @@ var Core = (function () {
 
   // ---------- แจ้งซ่อม SAP จากมือถือ (sap-helper 22 · นำร่องที่แอดมิน) ----------
 
-  // หมายเหตุแถว SAP_REQUEST และคำในแถว SAP_LOCK ของงานที่คอมรับไปจากคำสั่งจากมือถือ
+  // หมายเหตุแถว SAP_REQUEST ของงานแขก (ไม่ผ่านหน้าสรุป · แถวก่อนใบ 25 ก็ใช้คำนี้) และคำในแถว SAP_LOCK ของงานที่คอมรับไปจากคำสั่งจากมือถือ
   var SAP_PHONE_NOTE = 'แจ้งซ่อม SAP จากมือถือ';
   var SAP_PHONE_LOCK = 'สั่งจากมือถือ';
+  // sap-helper 25: หมายเหตุแถว SAP_REQUEST ที่ผ่านหน้าสรุปแล้ว และคำนำหน้าชื่องานในหมายเหตุนั้น
+  var SAP_CONFIRM_NOTE = 'ยืนยันส่งเข้า SAP จากมือถือ';
+  var SAP_CONFIRM_NAME = ' · ชื่องาน ';
   // งานจากมือถือไม่มีเวลาหมด: โปรแกรมเฝ้าจนคนกด Save ยกเลิก หรือปิดหน้าต่าง (เจ้าของ 8 ธ.ค. 2026)
   // ระบบเผื่อไว้ 12 ชม. เผื่อคอมดับหรือโปรแกรมถูกปิดแบบไม่มีผลกลับมา (แล้วขึ้นป้ายแดงแบบเดิม)
   var SAP_PHONE_LOCK_HOURS = 12;
@@ -1294,37 +1374,100 @@ var Core = (function () {
     return Boolean(user) && user.Role === 'ADMIN' && sapPhoneOn(config);
   }
 
+  // ตรวจคำตอบบนหน้าสรุป (หน้าจอและ sapConfirm ใช้ตัวเดียวกัน) · ask = ข้อมูลจาก sapPreview { notiTypes, leakTypes, shortText }
+  // input { notiType, breakdown, leakType, shortTail } · คำตอบของคำถามที่ไม่ได้ถามไม่ใช้
+  function validateSapConfirm(input, ask) {
+    input = input || {};
+    var fields = {};
+    var has = function (list, code) { return list.some(function (x) { return x.code === code; }); };
+    var value = { notiType: '', breakdown: null, leakType: '', shortTail: text(input.shortTail).replace(/\s+/g, ' ') };
+    if (ask.notiTypes.length) {
+      if (has(ask.notiTypes, input.notiType)) value.notiType = input.notiType;
+      else fields.notiType = 'เลือก ' + ask.notiTypes.map(function (t) { return t.code; }).join(' หรือ ');
+      if (input.notiType === 'BM') {
+        if (typeof input.breakdown === 'boolean') value.breakdown = input.breakdown;
+        else fields.breakdown = 'ตอบว่าเครื่องหยุดไหม';
+      }
+    }
+    if (ask.leakTypes.length) {
+      if (has(ask.leakTypes, input.leakType)) value.leakType = input.leakType;
+      else fields.leakType = 'เลือกว่ารั่วอะไรก่อน';
+    }
+    if (!value.shortTail) fields.shortTail = 'พิมพ์ชื่องาน';
+    else if (value.shortTail.length > ask.shortText.max) fields.shortTail = 'ชื่องานยาวเกิน ' + ask.shortText.max + ' ตัวอักษร (ไม่รวมรหัส)';
+    return { ok: !Object.keys(fields).length, fields: fields, value: value };
+  }
+
+  // หมายเหตุแถว SAP_REQUEST ของการยืนยัน: คนอ่านได้ในประวัติงาน และ sapConfirmAnswers อ่านกลับได้
+  // ชื่องานอยู่ท้ายสุดเสมอ (คนพิมพ์เอง มี " · " หรือวงเล็บได้)
+  function sapConfirmNote(answers, draft) {
+    return SAP_CONFIRM_NOTE + ' · ประเภท ' + draft.notiType +
+      (answers.breakdown === null ? '' : answers.breakdown ? ' · เครื่องหยุด' : ' · เครื่องไม่หยุด') +
+      (answers.leakType ? ' · รั่ว ' + LEAK_TYPES[answers.leakType] + ' (' + answers.leakType + ')' : '') +
+      SAP_CONFIRM_NAME + draft.shortText;
+  }
+
+  // คำตอบจากหมายเหตุแถว SAP_REQUEST · confirmed = ผ่านหน้าสรุปแล้ว (งานแขกและแถวก่อนใบ 25 มีแค่ชนิดงานรั่ว)
+  function sapConfirmAnswers(note) {
+    note = String(note || '');
+    var confirmed = note.indexOf(SAP_CONFIRM_NOTE) === 0;
+    var at = confirmed ? note.indexOf(SAP_CONFIRM_NAME) : -1;
+    var head = at >= 0 ? note.slice(0, at) : note;
+    var parts = head.split(' · ');
+    var leak = (/\(([A-Z]{2})\)$/.exec(head) || [])[1] || '';
+    return {
+      confirmed: confirmed,
+      notiType: (/ · ประเภท ([A-Z]{2})/.exec(head) || [])[1] || '',
+      breakdown: parts.indexOf('เครื่องหยุด') >= 0 ? true : parts.indexOf('เครื่องไม่หยุด') >= 0 ? false : null,
+      leakType: LEAK_TYPES[leak] ? leak : '',
+      shortTail: at >= 0 ? note.slice(at + SAP_CONFIRM_NAME.length).replace(/^[A-Z]{2}\.[A-Z]{2}\.[A-Z0-9]{1,4}\./, '') : '',
+    };
+  }
+
   // คำสั่งจากมือถือล่าสุดของงาน: NONE · WAITING (ยังไม่มีคอมรับ) · OPENING (คอมรับแล้ว ล็อกอยู่) · DONE (จบแล้ว ดูประวัติ)
-  // request = แถว SAP_REQUEST · leakType = ชนิดงานรั่วที่เลือกตอนแจ้ง ("... · รั่ว น้ำ (WT)")
+  // · EDITED (แก้ข้อมูลงานหรือความปลอดภัยเปลี่ยนหลังยืนยันก่อนคอมรับ: ไม่ใช่ข้อมูลที่คนเห็นแล้ว ออกจากคิว ต้องยืนยันใหม่)
+  //   ความปลอดภัยเปลี่ยนประเภท Noti และรหัสชื่องานได้ · หัวหน้าแผนกประเมินทีหลังไม่นับ คอมกรอกตามที่ยืนยันไว้ (pcOpenStart)
+  // edited = แก้ข้อมูลงานหลังยืนยัน (รวมหลังคอมรับไปแล้ว) ชื่องานที่ยืนยันไว้ใช้ไม่ได้
+  // request = แถว SAP_REQUEST · คำตอบบนหน้าสรุปดูที่ sapConfirmAnswers
   function sapPhoneRequest(logs, now, config) {
     var request = null;
     var picked = false;
+    var edited = false;
+    var safety = false;
     (logs || []).forEach(function (l) {
       if (l.Action === 'SAP_REQUEST') {
         request = l;
         picked = false;
+        edited = false;
+        safety = false;
       } else if (request && l.Action === 'SAP_LOCK') {
         picked = true;
+      } else if (request && l.Action === 'EDIT') {
+        edited = true;
+      } else if (request && ['IMPACT', IMPACT_REMOVE, 'ASSESS'].indexOf(l.Action) >= 0 && /(^|,)\s*SAFETY\b/.test(String(l.Note || ''))) {
+        safety = true;
       }
     });
-    if (!request) return { state: 'NONE', request: null, leakType: '' };
-    var leak = (/\(([A-Z]{2})\)$/.exec(String(request.Note || '')) || [])[1] || '';
-    var out = { state: 'WAITING', request: request, leakType: LEAK_TYPES[leak] ? leak : '' };
+    var out = Object.assign({ state: 'NONE', request: request, edited: edited }, sapConfirmAnswers(request && request.Note));
+    if (!request) return out;
+    out.state = edited || safety ? 'EDITED' : 'WAITING';
     if (picked) out.state = sapLockInfo(logs, now, config).state === 'LOCKED' ? 'OPENING' : 'DONE';
     return out;
   }
 
-  // สั่งซ้ำจากมือถือได้ไหม (เจ้าของ 9 ธ.ค. 2026): เฉพาะงานที่เคยสั่งจากมือถือ แล้วรอบล่าสุดจบแบบรู้แน่ว่ายังไม่มี Noti
-  // (ออกโดยไม่ Save หรือ error ที่ไม่ใช่ "อาจบันทึกแล้ว") · อาจบันทึกแล้ว = ต้องตรวจใน SAP แล้วเปิดจากคิวที่คอม กัน Noti ซ้ำ
-  // คืน { ok, why } · why = เหตุผลที่สั่งซ้ำไม่ได้
-  function sapPhoneResend(job, logs, user, now, config) {
-    if (!sapPhoneUser(user, config)) return { ok: false, why: 'สั่งซ้ำจากมือถือได้เฉพาะแอดมิน ตอนเปิดใช้แจ้งซ่อม SAP จากมือถือ' };
-    if (!job || job.Status !== JOB_STATUS.PENDING_NOTI || text(job.NotiNo)) return { ok: false, why: 'งานนี้ไม่ได้รอเปิด Noti แล้ว โหลดหน้าใหม่' };
+  // ส่งเข้า SAP จากมือถือได้ไหม (sap-helper 25 · ครั้งแรกและส่งซ้ำใช้ด่านเดียวกัน) · คืน { ok, why }
+  // งานเดียวอยู่ในคิวได้ครั้งเดียว · คอมกำลังเปิด = รอผล · อาจบันทึกไปแล้ว = ตรวจใน SAP แล้วเปิดจากคิวที่คอม กัน Noti ซ้ำ
+  // orphan = คนที่ยืนยันไว้ใช้ทางมือถือไม่ได้แล้ว ไม่มีคอมมารับ คนอื่นจึงส่งแทนได้
+  function sapPhoneSend(job, logs, user, now, config, orphan) {
     var request = sapPhoneRequest(logs, now, config);
-    if (request.state === 'NONE') return { ok: false, why: 'งานนี้ไม่เคยสั่งจากมือถือ เปิดจากคิวที่คอมแทน' };
-    if (request.state !== 'DONE') return { ok: false, why: 'สั่งไปแล้ว รอคอมรับงานหรือกำลังเปิดอยู่' };
-    if (sapLockInfo(logs, now, config).state !== 'NONE') return { ok: false, why: 'ครั้งก่อนอาจบันทึก Noti ใน SAP ไปแล้ว ตรวจใน SAP ก่อน แล้วเปิดจากคิวที่คอม' };
-    return { ok: true, why: '', leakType: request.leakType };
+    var no = function (why) { return { ok: false, why: why }; };
+    if (!sapPhoneUser(user, config)) return no('ส่งเข้า SAP จากมือถือได้เฉพาะแอดมิน ตอนเปิดใช้แจ้งซ่อม SAP จากมือถือ');
+    if (!job || job.Status !== JOB_STATUS.PENDING_NOTI || text(job.NotiNo)) return no('งานนี้ไม่ได้รอเปิด Noti แล้ว โหลดหน้าใหม่');
+    if (request.state === 'WAITING' && !orphan) return no('งานนี้อยู่ในคิวแล้ว รอคอมรับงาน');
+    var lock = sapLockInfo(logs, now, config).state;
+    if (lock === 'LOCKED') return no('คอมกำลังเปิดงานนี้อยู่ รอผลก่อน');
+    if (lock !== 'NONE') return no('ครั้งก่อนอาจบันทึก Noti ใน SAP ไปแล้ว ตรวจใน SAP ก่อน แล้วเปิดจากคิวที่คอม');
+    return { ok: true, why: '' };
   }
 
   // ---------- แอดมินปิดงานบนมือถือ แล้วคอมปิด Noti ใน SAP เอง (sap-helper 31) ----------
@@ -1862,6 +2005,8 @@ var Core = (function () {
     IW21_FIELD_LABEL: IW21_FIELD_LABEL,
     iw21Fields: iw21Fields,
     iw21Manual: iw21Manual,
+    sapReady: sapReady,
+    sapSummaryRows: sapSummaryRows,
     SAP_MAYBE_SAVED: SAP_MAYBE_SAVED,
     sapReadBack: sapReadBack,
     sapReadBackNote: sapReadBackNote,
@@ -1874,7 +2019,9 @@ var Core = (function () {
     sapPhoneOn: sapPhoneOn,
     sapPhoneUser: sapPhoneUser,
     sapPhoneRequest: sapPhoneRequest,
-    sapPhoneResend: sapPhoneResend,
+    sapPhoneSend: sapPhoneSend,
+    validateSapConfirm: validateSapConfirm,
+    sapConfirmNote: sapConfirmNote,
     sapLockDevice: sapLockDevice,
     sapCloseOn: sapCloseOn,
     sapCloseUser: sapCloseUser,
@@ -1944,6 +2091,8 @@ var Core = (function () {
     usesHelper: usesHelper,
     assessFirstApplies: assessFirstApplies,
     notiGate: notiGate,
+    sapPhoneGate: sapPhoneGate,
+    sapUnassessedNote: sapUnassessedNote,
     helperOn: helperOn,
     helperVersion: helperVersion,
     levelRank: levelRank,
